@@ -1,0 +1,40 @@
+# Python virtual environment
+.venv/
+
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+
+# Testing cache
+.pytest_cache/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Local databases and generated data
+data/*.db
+data/*.db-*
+data/*.sqlite*
+
+# Logs
+*.log
+
+# Build and packaging artifacts (PyInstaller)
+build/
+dist/
+*.spec
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+Thumbs.db
+Desktop.ini
+
