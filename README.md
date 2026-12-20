@@ -77,5 +77,6 @@ Sortsmith/
 
 ## Current Development Phase
 
-- **Phase 0: Repository and Environment Setup** — Complete (awaiting approval to begin Phase 1).
+- **Phase 0: Repository and Environment Setup** — Complete (`9b16763`).
+- **Phase 1: Desktop Application Foundation** — Complete (awaiting approval to begin Phase 2).
 
