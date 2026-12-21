@@ -6,7 +6,11 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
+from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from app.ui.main_window import MainWindow, load_stylesheet
@@ -58,7 +62,7 @@ def test_explorer_and_history_tables_are_empty_with_expected_columns(qt_app: QAp
     explorer_headers = [
         explorer.table.horizontalHeaderItem(i).text() for i in range(explorer.table.columnCount())
     ]
-    assert explorer_headers == ["Name", "Type", "Size", "Last Modified"]
+    assert explorer_headers == ["Name", "Type", "Size", "Last Modified", "Location"]
     assert explorer.table.rowCount() == 0
 
     history = window.pages["history"]
@@ -67,6 +71,64 @@ def test_explorer_and_history_tables_are_empty_with_expected_columns(qt_app: QAp
     ]
     assert history_headers == ["Operation", "Source", "Destination", "Date", "Status"]
     assert history.table.rowCount() == 0
+    window.close()
+
+
+def test_explorer_background_scan_and_filters(qt_app: QApplication, tmp_path: Path) -> None:
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (tmp_path / "script.py").write_text("print(1)\n", encoding="utf-8")
+    (sub / "report.pdf").write_bytes(b"%PDF-1.4")
+
+    window = MainWindow()
+    window.navigate_to("explorer")
+    explorer = window.pages["explorer"]
+
+    assert explorer.set_selected_folder(str(tmp_path)) is True
+    assert explorer.folder_path_input.text() == str(tmp_path.resolve())
+    assert explorer.scan_button.isEnabled()
+
+    loop = QEventLoop()
+    explorer.scan_completed.connect(lambda _res: loop.quit())
+    QTimer.singleShot(5000, loop.quit)
+
+    assert explorer.start_scan() is True
+    assert explorer.is_scanning is True
+    # Attempting to start a second concurrent scan must be blocked.
+    assert explorer.start_scan() is False
+    loop.exec()
+    qt_app.processEvents()
+
+    assert explorer.table.rowCount() == 2
+    assert "2 files" in explorer.summary_label.text()
+
+    explorer.search_input.setText("report")
+    assert explorer.table.rowCount() == 1
+    assert explorer.table.item(0, 0).text() == "report.pdf"
+
+    explorer.search_input.clear()
+    explorer.category_filter.setCurrentText("Code")
+    assert explorer.table.rowCount() == 1
+    assert explorer.table.item(0, 0).text() == "script.py"
+
+    explorer.category_filter.setCurrentText("Videos")
+    assert explorer.table.rowCount() == 0
+    assert "No matching files" in explorer.empty_state.title_label.text()
+
+    explorer.clear_filters()
+    assert explorer.table.rowCount() == 2
+    window.close()
+
+
+def test_explorer_cancel_folder_dialog_preserves_state(qt_app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow()
+    explorer = window.pages["explorer"]
+    assert explorer.set_selected_folder(str(tmp_path)) is True
+
+    with patch("app.ui.pages.explorer.QFileDialog.getExistingDirectory", return_value=""):
+        explorer.choose_folder()
+
+    assert explorer.selected_root == str(tmp_path.resolve())
     window.close()
 
 
@@ -89,9 +151,9 @@ def test_placeholder_folder_selection_and_settings_show_notice(qt_app: QApplicat
     window = MainWindow()
     dashboard = window.pages["dashboard"]
 
-    dashboard.select_folder_button.click()
-    assert not window.notice_bar.isHidden()
-    assert "Phase 2" in window.notice_label.text()
+    with patch("app.ui.pages.explorer.QFileDialog.getExistingDirectory", return_value=""):
+        dashboard.select_folder_button.click()
+    assert window.page_stack.currentWidget() is window.pages["explorer"]
 
     window.sidebar.settings_button.click()
     assert not window.notice_bar.isHidden()

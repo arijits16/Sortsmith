@@ -75,8 +75,24 @@ Sortsmith/
 └── requirements.txt
 ```
 
+## Current Scanning Capabilities (Phase 2)
+
+- Native Windows folder selection via `QFileDialog`
+- Read-only recursive directory traversal using iterative `os.scandir()` (never modifies, moves, renames, or deletes files)
+- Structured metadata collection: filename, absolute path, extension, byte size, modified timestamp, parent directory, relative location, and extension-based category
+- Safe handling of spaces, Unicode paths, `PermissionError` / `OSError`, disappearing files, and skipping of symlinks/Windows junctions
+- Non-blocking background execution using `QThread` + `ScanWorker` with progress indication and cooperative cancellation
+- Live Explorer search by filename and filtering by category (`Documents`, `Spreadsheets`, `Presentations`, `Images`, `Videos`, `Audio`, `Archives`, `Code`, `Other`)
+
+## Known Limitations
+
+- Document content extraction, SHA-256 duplicate detection, Ollama AI classification, organization planning, safe file movement, undo, and SQLite persistence are not implemented yet and belong to later phases.
+- Dashboard statistics remain placeholder (`—`) until later integration.
+- Inaccessible directories/files are logged and counted as non-fatal scan errors.
+
 ## Current Development Phase
 
 - **Phase 0: Repository and Environment Setup** — Complete (`9b16763`).
-- **Phase 1: Desktop Application Foundation** — Complete (awaiting approval to begin Phase 2).
+- **Phase 1: Desktop Application Foundation** — Complete (`bfd62fa`).
+- **Phase 2: Filesystem Scanning** — Complete (awaiting approval to begin Phase 3).
 

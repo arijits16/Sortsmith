@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -133,10 +134,10 @@ class MainWindow(QMainWindow):
     def _register_pages(self) -> None:
         dashboard = DashboardPage(self.page_stack)
         dashboard.navigate_requested.connect(self.navigate_to)
-        dashboard.select_folder_requested.connect(self._on_placeholder_folder_select)
+        dashboard.select_folder_requested.connect(self._on_dashboard_select_folder)
 
         explorer = FileExplorerPage(self.page_stack)
-        explorer.select_folder_requested.connect(self._on_placeholder_folder_select)
+        explorer.notice_requested.connect(self.show_notice)
 
         organizer = AIOrganizerPage(self.page_stack)
         organizer.generate_plan_requested.connect(self._on_placeholder_generate_plan)
@@ -166,10 +167,11 @@ class MainWindow(QMainWindow):
         self.notice_label.setText(message)
         self.notice_bar.setVisible(True)
 
-    def _on_placeholder_folder_select(self) -> None:
-        self.show_notice(
-            "Folder selection and recursive filesystem scanning will be implemented in Phase 2."
-        )
+    def _on_dashboard_select_folder(self) -> None:
+        self.navigate_to("explorer")
+        explorer = self.pages["explorer"]
+        if isinstance(explorer, FileExplorerPage):
+            explorer.choose_folder()
 
     def _on_placeholder_generate_plan(self, instruction: str) -> None:
         if not instruction:
@@ -182,3 +184,9 @@ class MainWindow(QMainWindow):
             "AI organization planning is not active yet — Ollama and agent integration "
             "will be implemented in Phases 5–6."
         )
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        explorer = self.pages.get("explorer")
+        if isinstance(explorer, FileExplorerPage):
+            explorer.shutdown_worker()
+        super().closeEvent(event)
