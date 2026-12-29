@@ -468,6 +468,18 @@ QProgressBar#ScanProgress::chunk {
     border-radius: 2px;
 }
 
+/* Document Extraction Preview */
+QPlainTextEdit#ExtractionPreview {
+    background-color: #FAFAFA;
+    border: 1px solid #E4E5E9;
+    border-radius: 7px;
+    padding: 8px 10px;
+    font-family: "Consolas", "Cascadia Mono", "Segoe UI", monospace;
+    font-size: 12px;
+    color: #27272A;
+    selection-background-color: #C7D2FE;
+}
+
 /* Scrollbars */
 QScrollBar:vertical {
     background: transparent;

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.models.extraction_result import ExtractionResult
 from app.models.file_metadata import (
     FILE_CATEGORIES,
     FileMetadata,
@@ -36,8 +37,10 @@ from app.ui.widgets.components import (
     make_secondary_button,
 )
 from app.ui.widgets.empty_state import EmptyState
+from app.ui.widgets.extraction_panel import ExtractionPanel
 from app.ui.widgets.icons import render_icon
 from app.ui.widgets.page_header import PageHeader
+from app.ui.workers.extraction_worker import ExtractionWorker
 from app.ui.workers.scan_worker import ScanWorker
 
 logger = logging.getLogger(__name__)
@@ -60,6 +63,7 @@ class FileExplorerPage(QWidget):
 
     notice_requested = Signal(str)
     scan_completed = Signal(object)
+    extraction_completed = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -67,9 +71,13 @@ class FileExplorerPage(QWidget):
         self._selected_root: str = ""
         self._last_result: ScanResult | None = None
         self._all_files: list[FileMetadata] = []
+        self._displayed_files: list[FileMetadata] = []
         self._scan_thread: QThread | None = None
         self._scan_worker: ScanWorker | None = None
         self._is_scanning: bool = False
+        self._extraction_thread: QThread | None = None
+        self._extraction_worker: ExtractionWorker | None = None
+        self._extracting_path: str | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -211,6 +219,14 @@ class FileExplorerPage(QWidget):
         self._table_card_layout = table_card_layout
         layout.addWidget(table_card, 1)
 
+        self.table.itemSelectionChanged.connect(self._on_table_selection_changed)
+
+        # Document content extraction preview panel (explicitly triggered by user)
+        self.extraction_panel = ExtractionPanel(self)
+        self.extraction_panel.extract_requested.connect(self.start_extraction)
+        self.extraction_panel.setVisible(False)
+        layout.addWidget(self.extraction_panel)
+
     @property
     def selected_root(self) -> str:
         return self._selected_root
@@ -315,7 +331,7 @@ class FileExplorerPage(QWidget):
             self._scan_worker.request_cancel()
 
     def shutdown_worker(self) -> None:
-        """Safely stop and wait for any running scan thread during window close."""
+        """Safely stop and wait for any running scan or extraction thread during close."""
         worker = self._scan_worker
         thread = self._scan_thread
         if worker is not None:
@@ -330,6 +346,92 @@ class FileExplorerPage(QWidget):
         self._scan_worker = None
         self._scan_thread = None
         self._is_scanning = False
+
+        ext_thread = self._extraction_thread
+        if ext_thread is not None:
+            try:
+                if ext_thread.isRunning():
+                    ext_thread.quit()
+                    ext_thread.wait(3000)
+            except RuntimeError:
+                pass
+        self._extraction_worker = None
+        self._extraction_thread = None
+        self._extracting_path = None
+
+    @property
+    def is_extracting(self) -> bool:
+        return self._extracting_path is not None
+
+    def start_extraction(self, file_path: str) -> bool:
+        """Extract text from `file_path` on a background thread."""
+        if not file_path:
+            return False
+        if self._extracting_path == file_path:
+            self.notice_requested.emit("Text extraction is already running for this file.")
+            return False
+        if self._extracting_path is not None:
+            self.notice_requested.emit(
+                "Please wait for the current document extraction to finish."
+            )
+            return False
+
+        self._extracting_path = file_path
+        self.extraction_panel.setVisible(True)
+        self.extraction_panel.show_loading(file_path)
+
+        thread = QThread(self)
+        worker = ExtractionWorker(file_path)
+        worker.moveToThread(thread)
+
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._on_extraction_finished)
+        worker.failed.connect(self._on_extraction_failed)
+        worker.done.connect(thread.quit)
+        worker.done.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_extraction_thread_cleaned_up)
+
+        self._extraction_thread = thread
+        self._extraction_worker = worker
+        thread.start()
+        return True
+
+    def _on_table_selection_changed(self) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            self.extraction_panel.setVisible(False)
+            self.extraction_panel.set_selected_file(None)
+            return
+        row_index = rows[0].row()
+        if 0 <= row_index < len(self._displayed_files):
+            meta = self._displayed_files[row_index]
+            self.extraction_panel.setVisible(True)
+            self.extraction_panel.set_selected_file(
+                meta,
+                is_extracting=(self._extracting_path == meta.path),
+            )
+
+    def _on_extraction_finished(self, result: object) -> None:
+        if not isinstance(result, ExtractionResult):
+            self._on_extraction_failed("Extractor returned an unexpected result.")
+            return
+        self._extracting_path = None
+        self.extraction_panel.setVisible(True)
+        self.extraction_panel.show_result(result)
+        self.extraction_completed.emit(result)
+
+    def _on_extraction_failed(self, message: str) -> None:
+        logger.error("Document extraction worker failed: %s", message)
+        self._extracting_path = None
+        self.extraction_panel.setVisible(True)
+        self.extraction_panel.show_error(message)
+        self.notice_requested.emit(f"Document extraction failed: {message}")
+
+    def _on_extraction_thread_cleaned_up(self) -> None:
+        self._extracting_path = None
+        self._extraction_thread = None
+        self._extraction_worker = None
 
     def _on_scan_progress(self, count: int, current_dir: str) -> None:
         folder_name = Path(current_dir).name or current_dir
@@ -442,8 +544,12 @@ class FileExplorerPage(QWidget):
         self.summary_label.setText(" · ".join(parts))
 
     def _set_table_rows(self, items: list[FileMetadata]) -> None:
+        self._displayed_files = list(items)
         has_rows = bool(items)
         self.table.setRowCount(len(items))
+        if not has_rows:
+            self.extraction_panel.setVisible(False)
+            self.extraction_panel.set_selected_file(None)
 
         if has_rows:
             self.table.setMinimumHeight(0)

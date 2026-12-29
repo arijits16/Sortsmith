@@ -75,6 +75,21 @@ Sortsmith/
 └── requirements.txt
 ```
 
+## Installing Dependencies
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+Dependencies installed:
+- `PySide6` (desktop UI)
+- `pytest` (automated tests)
+- `PyMuPDF` (PDF text extraction)
+- `python-docx` (DOCX text extraction)
+
 ## Current Scanning Capabilities (Phase 2)
 
 - Native Windows folder selection via `QFileDialog`
@@ -84,9 +99,26 @@ Sortsmith/
 - Non-blocking background execution using `QThread` + `ScanWorker` with progress indication and cooperative cancellation
 - Live Explorer search by filename and filtering by category (`Documents`, `Spreadsheets`, `Presentations`, `Images`, `Videos`, `Audio`, `Archives`, `Code`, `Other`)
 
+## Document Content Extraction (Phase 3)
+
+Sortsmith supports read-only, user-initiated text extraction from discovered files in the **File Explorer** preview panel:
+
+| Format | Library | Notes |
+| --- | --- | --- |
+| PDF (`.pdf`) | PyMuPDF (`fitz`) | Preserves page boundaries; reports page counts; no OCR on image-only pages |
+| DOCX (`.docx`) | `python-docx` | Paragraphs, tables in reading order, and deduplicated headers/footers |
+| TXT (`.txt`) | Python stdlib | UTF-8/BOM, UTF-16 BOM, `cp1252`, `latin-1` fallback with binary rejection |
+| CSV (`.csv`) | Python stdlib `csv` | Delimiter sniffing (`,`, `;`, tab, `\|`), row cap, graceful malformed row handling |
+
+Safeguards:
+- Configurable file-size limit (default 25 MB; returns `TOO_LARGE`)
+- Configurable character limit (default 100,000 chars), PDF page cap (200), and CSV row cap (1,000) with explicit truncation metadata
+- Never runs automatically during scanning, never modifies files, never executes embedded content, and never logs full extracted text
+
 ## Known Limitations
 
-- Document content extraction, SHA-256 duplicate detection, Ollama AI classification, organization planning, safe file movement, undo, and SQLite persistence are not implemented yet and belong to later phases.
+- OCR for scanned/image-only PDFs is not implemented.
+- SHA-256 duplicate detection, Ollama AI classification, semantic search, organization planning, safe file movement, undo, and SQLite persistence belong to later phases.
 - Dashboard statistics remain placeholder (`—`) until later integration.
 - Inaccessible directories/files are logged and counted as non-fatal scan errors.
 
@@ -94,5 +126,6 @@ Sortsmith/
 
 - **Phase 0: Repository and Environment Setup** — Complete (`9b16763`).
 - **Phase 1: Desktop Application Foundation** — Complete (`bfd62fa`).
-- **Phase 2: Filesystem Scanning** — Complete (awaiting approval to begin Phase 3).
+- **Phase 2: Filesystem Scanning** — Complete (`e0d4f56`).
+- **Phase 3: Document Content Extraction** — Complete (awaiting approval to begin Phase 4).
 
