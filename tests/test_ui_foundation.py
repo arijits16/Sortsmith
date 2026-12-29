@@ -143,7 +143,7 @@ def test_organizer_example_prompt_populates_input_and_notice_is_honest(qt_app: Q
 
     organizer.generate_button.click()
     assert not window.notice_bar.isHidden()
-    assert "Phase 6" in window.notice_label.text()
+    assert "Explorer" in window.notice_label.text()
     window.close()
 
 

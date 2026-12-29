@@ -28,8 +28,19 @@ from app.models.file_metadata import (
     ScanResult,
     format_file_size,
 )
+from app.models.organization_action import (
+    ActionType,
+    OrganizationAction,
+    ValidationStatus,
+)
+from app.models.organization_plan import (
+    OrganizationIntent,
+    OrganizationPlan,
+    OrganizationRule,
+)
 
 __all__ = [
+    "ActionType",
     "BatchClassificationResult",
     "CLASSIFICATION_CATEGORIES",
     "ClassificationResult",
@@ -45,7 +56,12 @@ __all__ = [
     "FILE_CATEGORIES",
     "FileMetadata",
     "OllamaStatus",
+    "OrganizationAction",
+    "OrganizationIntent",
+    "OrganizationPlan",
+    "OrganizationRule",
     "ScanError",
     "ScanResult",
+    "ValidationStatus",
     "format_file_size",
 ]

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.models.classification_result import OllamaStatus
+from app.models.organization_plan import OrganizationPlan
 from app.services.ollama_client import DEFAULT_MODEL_NAME
 from app.ui.pages.dashboard import DashboardPage
 from app.ui.pages.explorer import FileExplorerPage
@@ -26,6 +27,7 @@ from app.ui.pages.organizer import AIOrganizerPage
 from app.ui.widgets.components import StatusBadge
 from app.ui.widgets.sidebar import Sidebar
 from app.ui.workers.classification_worker import OllamaStatusWorker
+from app.ui.workers.planner_worker import PlannerWorker
 
 _THEME_PATH = Path(__file__).parent / "styles" / "theme.qss"
 
@@ -54,6 +56,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(960, 640)
         self._status_thread: QThread | None = None
         self._status_worker: OllamaStatusWorker | None = None
+        self._planner_thread: QThread | None = None
+        self._planner_worker: PlannerWorker | None = None
 
         root = QWidget(self)
         root_layout = QHBoxLayout(root)
@@ -145,9 +149,12 @@ class MainWindow(QMainWindow):
         explorer.notice_requested.connect(self.show_notice)
 
         organizer = AIOrganizerPage(self.page_stack)
-        organizer.generate_plan_requested.connect(self._on_placeholder_generate_plan)
+        organizer.generate_plan_requested.connect(self._on_generate_plan_requested)
         organizer.check_ollama_requested.connect(self.refresh_ollama_status)
         organizer.model_changed.connect(self._on_model_changed)
+        organizer.plan_rejected.connect(
+            lambda: self.show_notice("Proposed organization plan rejected. No files were changed.")
+        )
 
         history = ActivityHistoryPage(self.page_stack)
 
@@ -231,29 +238,89 @@ class MainWindow(QMainWindow):
         self._status_thread = None
         self._status_worker = None
 
-    def _on_placeholder_generate_plan(self, instruction: str) -> None:
+    def _on_generate_plan_requested(self, instruction: str) -> None:
         if not instruction:
             self.show_notice(
-                "Enter an organization instruction or pick an example prompt. "
-                "Natural-language planning will be activated in Phase 6."
+                "Enter natural-language organization instructions or choose an example prompt."
             )
             return
-        self.show_notice(
-            "AI organization planning is not active yet — agent planning will be implemented in Phase 6."
+
+        if self._planner_thread is not None:
+            self.show_notice("An organization plan is already being generated.")
+            return
+
+        explorer = self.pages.get("explorer")
+        organizer = self.pages.get("organizer")
+        if not isinstance(explorer, FileExplorerPage) or not isinstance(organizer, AIOrganizerPage):
+            return
+
+        if not explorer.selected_root or explorer.last_result is None:
+            self.show_notice(
+                "Select and scan a folder in Explorer before generating an organization plan."
+            )
+            return
+
+        organizer.set_planning_busy(True)
+        thread = QThread(self)
+        worker = PlannerWorker(
+            source_root=explorer.selected_root,
+            instruction=instruction,
+            files=explorer.scanned_files,
+            classifications=explorer.cached_classifications,
+            model=organizer.selected_model,
         )
+        worker.moveToThread(thread)
+
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._on_plan_generated)
+        worker.failed.connect(self._on_plan_failed)
+        worker.done.connect(thread.quit)
+        worker.done.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_planner_thread_cleaned_up)
+
+        self._planner_thread = thread
+        self._planner_worker = worker
+        thread.start()
+
+    def _on_plan_generated(self, plan: object) -> None:
+        organizer = self.pages.get("organizer")
+        if isinstance(organizer, AIOrganizerPage):
+            organizer.set_planning_busy(False)
+            if isinstance(plan, OrganizationPlan):
+                organizer.show_plan(plan)
+                self.show_notice(
+                    f"Generated proposal {plan.plan_id} ({plan.affected_count} move(s), "
+                    f"{plan.skipped_count} skipped). Review only — no files were modified."
+                )
+
+    def _on_plan_failed(self, message: str) -> None:
+        organizer = self.pages.get("organizer")
+        if isinstance(organizer, AIOrganizerPage):
+            organizer.set_planning_busy(False)
+        self.show_notice(f"Could not generate organization plan: {message}")
+
+    def _on_planner_thread_cleaned_up(self) -> None:
+        organizer = self.pages.get("organizer")
+        if isinstance(organizer, AIOrganizerPage):
+            organizer.set_planning_busy(False)
+        self._planner_thread = None
+        self._planner_worker = None
 
     def closeEvent(self, event: QCloseEvent) -> None:
         explorer = self.pages.get("explorer")
         if isinstance(explorer, FileExplorerPage):
             explorer.shutdown_worker()
-        status_thread = self._status_thread
-        if status_thread is not None:
-            try:
-                if status_thread.isRunning():
-                    status_thread.quit()
-                    status_thread.wait(2000)
-            except RuntimeError:
-                pass
+        for t in (self._status_thread, self._planner_thread):
+            if t is not None:
+                try:
+                    if t.isRunning():
+                        t.quit()
+                        t.wait(2000)
+                except RuntimeError:
+                    pass
         self._status_thread = None
         self._status_worker = None
+        self._planner_thread = None
+        self._planner_worker = None
         super().closeEvent(event)

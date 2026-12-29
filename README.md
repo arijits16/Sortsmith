@@ -148,12 +148,20 @@ Safeguards:
 - Reuses cached extraction results during a session; unsupported formats are classified from metadata only
 - Never runs automatically during scanning; never executes filesystem commands
 
+## Agent & Organization Planning (Phase 6)
+
+Sortsmith includes a transparent planning layer (`app/agent/`) that converts natural-language instructions into validated, proposal-only organization plans:
+
+1. **Intent parsing (`intent_parser.py`):** Translates user instructions via local Ollama into logical folder names and category/keyword/extension rules. Document content is never placed inside the intent system prompt.
+2. **Deterministic planning & validation (`plan_generator.py`):** Resolves proposed destinations strictly inside the selected root, rejects path traversal/absolute external paths/invalid Windows folder names, detects existing destination paths and duplicate destination filenames, and marks uncertain files as `Needs review`.
+3. **Plan preview (`AI Organizer`):** Displays proposed actions, statuses (`Proposed`, `Validated`, `Invalid`, `Needs review`), reasons, warnings, and a **Reject Plan** action. No folders are created and no files are moved.
+
 ## Known Limitations
 
 - OCR for scanned/image-only PDFs is not implemented.
-- Natural-language organization planning, agent decision-making, safe file movement, undo, and SQLite persistence belong to later phases.
+- Safe plan execution, explicit approval execution, filesystem journaling, undo, and SQLite persistence belong to later phases.
 - Dashboard statistics remain placeholder (`—`) until later integration.
-- Classification requires a running local Ollama instance with the selected model installed.
+- Classification and intent parsing require a running local Ollama instance with the selected model installed.
 
 ## Current Development Phase
 
@@ -162,5 +170,6 @@ Safeguards:
 - **Phase 2: Filesystem Scanning** — Complete (`e0d4f56`).
 - **Phase 3: Document Content Extraction** — Complete (`d0b8d9e`).
 - **Phase 4: Duplicate Detection** — Complete (`53af51f`).
-- **Phase 5: Local LLM Integration & File Classification** — Complete.
+- **Phase 5: Local LLM Integration & File Classification** — Complete (`e82f9c6`).
+- **Phase 6: Agent & Organization Planner** — Complete.
 

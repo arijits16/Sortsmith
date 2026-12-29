@@ -282,6 +282,16 @@ class FileExplorerPage(QWidget):
     def last_result(self) -> ScanResult | None:
         return self._last_result
 
+    @property
+    def scanned_files(self) -> tuple[FileMetadata, ...]:
+        return tuple(self._all_files)
+
+    @property
+    def cached_classifications(self) -> dict[str, object]:
+        if self._last_classification_result is None:
+            return {}
+        return {r.source_path: r for r in self._last_classification_result.results}
+
     def choose_folder(self) -> None:
         """Open a native folder selection dialog without altering state on cancel."""
         if self._is_scanning:
