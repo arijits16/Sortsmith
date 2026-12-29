@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+from app.models.duplicate_group import (
+    DuplicateDetectionStatus,
+    DuplicateError,
+    DuplicateFile,
+    DuplicateGroup,
+    DuplicateScanResult,
+)
 from app.models.extraction_result import (
     ExtractionLimits,
     ExtractionResult,
@@ -16,6 +23,11 @@ from app.models.file_metadata import (
 )
 
 __all__ = [
+    "DuplicateDetectionStatus",
+    "DuplicateError",
+    "DuplicateFile",
+    "DuplicateGroup",
+    "DuplicateScanResult",
     "ExtractionLimits",
     "ExtractionResult",
     "ExtractionStatus",

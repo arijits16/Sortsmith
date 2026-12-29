@@ -115,17 +115,29 @@ Safeguards:
 - Configurable character limit (default 100,000 chars), PDF page cap (200), and CSV row cap (1,000) with explicit truncation metadata
 - Never runs automatically during scanning, never modifies files, never executes embedded content, and never logs full extracted text
 
+## Duplicate Detection (Phase 4)
+
+Read-only exact duplicate detection using a multi-stage algorithm:
+1. Group scanned files inside the selected root by byte size.
+2. Exclude files with unique sizes.
+3. Compute chunked SHA-256 digests (default 1 MiB chunks) only for potential duplicates.
+4. Re-check file size and modification timestamp before and after hashing; discard unreliable hashes if a file changes during read.
+5. Group verified matching digests and return groups with two or more files, showing duplicated storage and copy counts in the **Explorer** duplicate panel.
+
+No files are ever automatically selected, moved, or deleted.
+
 ## Known Limitations
 
 - OCR for scanned/image-only PDFs is not implemented.
-- SHA-256 duplicate detection, Ollama AI classification, semantic search, organization planning, safe file movement, undo, and SQLite persistence belong to later phases.
+- Ollama AI classification, semantic search, organization planning, safe file movement, undo, and SQLite persistence belong to later phases.
 - Dashboard statistics remain placeholder (`—`) until later integration.
-- Inaccessible directories/files are logged and counted as non-fatal scan errors.
+- Inaccessible directories/files are logged and counted as non-fatal errors.
 
 ## Current Development Phase
 
 - **Phase 0: Repository and Environment Setup** — Complete (`9b16763`).
 - **Phase 1: Desktop Application Foundation** — Complete (`bfd62fa`).
 - **Phase 2: Filesystem Scanning** — Complete (`e0d4f56`).
-- **Phase 3: Document Content Extraction** — Complete (awaiting approval to begin Phase 4).
+- **Phase 3: Document Content Extraction** — Complete (`d0b8d9e`).
+- **Phase 4: Duplicate Detection** — Complete (awaiting approval to begin Phase 5).
 

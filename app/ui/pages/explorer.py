@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.models.duplicate_group import DuplicateDetectionStatus, DuplicateScanResult
 from app.models.extraction_result import ExtractionResult
 from app.models.file_metadata import (
     FILE_CATEGORIES,
@@ -36,10 +37,12 @@ from app.ui.widgets.components import (
     make_primary_button,
     make_secondary_button,
 )
+from app.ui.widgets.duplicate_panel import DuplicatePanel
 from app.ui.widgets.empty_state import EmptyState
 from app.ui.widgets.extraction_panel import ExtractionPanel
 from app.ui.widgets.icons import render_icon
 from app.ui.widgets.page_header import PageHeader
+from app.ui.workers.duplicate_worker import DuplicateWorker
 from app.ui.workers.extraction_worker import ExtractionWorker
 from app.ui.workers.scan_worker import ScanWorker
 
@@ -64,12 +67,14 @@ class FileExplorerPage(QWidget):
     notice_requested = Signal(str)
     scan_completed = Signal(object)
     extraction_completed = Signal(object)
+    duplicates_completed = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
         self._selected_root: str = ""
         self._last_result: ScanResult | None = None
+        self._last_duplicate_result: DuplicateScanResult | None = None
         self._all_files: list[FileMetadata] = []
         self._displayed_files: list[FileMetadata] = []
         self._scan_thread: QThread | None = None
@@ -78,6 +83,9 @@ class FileExplorerPage(QWidget):
         self._extraction_thread: QThread | None = None
         self._extraction_worker: ExtractionWorker | None = None
         self._extracting_path: str | None = None
+        self._dup_thread: QThread | None = None
+        self._dup_worker: DuplicateWorker | None = None
+        self._is_detecting_duplicates: bool = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -98,9 +106,14 @@ class FileExplorerPage(QWidget):
         self.scan_button.clicked.connect(self.start_scan)
         header.add_action(self.scan_button)
 
+        self.find_duplicates_button = make_secondary_button("Find Duplicates", "copy", header)
+        self.find_duplicates_button.setEnabled(False)
+        self.find_duplicates_button.clicked.connect(self.start_duplicate_detection)
+        header.add_action(self.find_duplicates_button)
+
         self.cancel_button = make_secondary_button("Cancel", parent=header)
         self.cancel_button.setVisible(False)
-        self.cancel_button.clicked.connect(self.cancel_scan)
+        self.cancel_button.clicked.connect(self._cancel_active_task)
         header.add_action(self.cancel_button)
 
         layout.addWidget(header)
@@ -227,6 +240,12 @@ class FileExplorerPage(QWidget):
         self.extraction_panel.setVisible(False)
         layout.addWidget(self.extraction_panel)
 
+        # Read-only duplicate groups panel (shown when user runs Find Duplicates)
+        self.duplicate_panel = DuplicatePanel(self)
+        self.duplicate_panel.close_requested.connect(lambda: self.duplicate_panel.setVisible(False))
+        self.duplicate_panel.setVisible(False)
+        layout.addWidget(self.duplicate_panel)
+
     @property
     def selected_root(self) -> str:
         return self._selected_root
@@ -273,7 +292,10 @@ class FileExplorerPage(QWidget):
 
         # Clear stale results only when switching to a newly selected folder.
         self._last_result = None
+        self._last_duplicate_result = None
         self._all_files = []
+        self.find_duplicates_button.setEnabled(False)
+        self.duplicate_panel.setVisible(False)
         self._set_table_rows([])
         self.summary_label.setText("Folder selected. Click Scan Folder to discover files.")
         self.warning_badge.setVisible(False)
@@ -301,6 +323,7 @@ class FileExplorerPage(QWidget):
         self._is_scanning = True
         self.select_folder_button.setEnabled(False)
         self.scan_button.setEnabled(False)
+        self.find_duplicates_button.setEnabled(False)
         self.cancel_button.setVisible(True)
         self.progress_container.setVisible(True)
         self.progress_label.setText("Starting scan...")
@@ -330,6 +353,111 @@ class FileExplorerPage(QWidget):
             self.progress_label.setText("Cancelling scan...")
             self._scan_worker.request_cancel()
 
+    @property
+    def is_detecting_duplicates(self) -> bool:
+        return self._is_detecting_duplicates
+
+    @property
+    def last_duplicate_result(self) -> DuplicateScanResult | None:
+        return self._last_duplicate_result
+
+    def _cancel_active_task(self) -> None:
+        if self._is_scanning:
+            self.cancel_scan()
+        elif self._is_detecting_duplicates:
+            self.cancel_duplicate_detection()
+
+    def start_duplicate_detection(self) -> bool:
+        """Run read-only SHA-256 duplicate detection on the last scanned files."""
+        if self._is_detecting_duplicates:
+            self.notice_requested.emit("Duplicate detection is already in progress.")
+            return False
+        if self._is_scanning:
+            self.notice_requested.emit("Wait for the current folder scan to finish first.")
+            return False
+        if not self._selected_root or self._last_result is None or not self._all_files:
+            self.notice_requested.emit("Scan a folder before running duplicate detection.")
+            return False
+
+        self._is_detecting_duplicates = True
+        self.select_folder_button.setEnabled(False)
+        self.scan_button.setEnabled(False)
+        self.find_duplicates_button.setEnabled(False)
+        self.cancel_button.setVisible(True)
+        self.progress_container.setVisible(True)
+        self.progress_bar.setRange(0, 0)
+        self.progress_label.setText("Grouping files by size...")
+
+        thread = QThread(self)
+        worker = DuplicateWorker(self._selected_root, self._all_files)
+        worker.moveToThread(thread)
+
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_duplicate_progress)
+        worker.finished.connect(self._on_duplicate_finished)
+        worker.failed.connect(self._on_duplicate_failed)
+        worker.done.connect(thread.quit)
+        worker.done.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_duplicate_thread_cleaned_up)
+
+        self._dup_thread = thread
+        self._dup_worker = worker
+        thread.start()
+        return True
+
+    def cancel_duplicate_detection(self) -> None:
+        """Request cooperative cancellation of active duplicate hashing."""
+        if self._dup_worker is not None and self._is_detecting_duplicates:
+            self.progress_label.setText("Cancelling duplicate check...")
+            self._dup_worker.request_cancel()
+
+    def _on_duplicate_progress(self, hashed: int, total: int, filename: str) -> None:
+        self.progress_bar.setRange(0, max(1, total))
+        self.progress_bar.setValue(hashed)
+        self.progress_label.setText(f"Hashing potential duplicates... {hashed}/{total} ({filename})")
+
+    def _on_duplicate_finished(self, result: object) -> None:
+        if not isinstance(result, DuplicateScanResult):
+            self._on_duplicate_failed("Duplicate detector returned an unexpected result.")
+            return
+
+        self._reset_duplicate_ui()
+        self._last_duplicate_result = result
+        self.duplicate_panel.show_result(result)
+        self.duplicate_panel.setVisible(True)
+
+        if result.errors:
+            count = len(result.errors)
+            self.notice_requested.emit(
+                f"Duplicate check finished with {count} skipped/changed item(s)."
+            )
+        elif result.status is DuplicateDetectionStatus.CANCELLED:
+            self.notice_requested.emit(
+                f"Duplicate check cancelled after hashing {result.files_hashed} file(s)."
+            )
+
+        self.duplicates_completed.emit(result)
+
+    def _on_duplicate_failed(self, message: str) -> None:
+        logger.error("Duplicate detection failed: %s", message)
+        self._reset_duplicate_ui()
+        self.notice_requested.emit(f"Duplicate detection failed: {message}")
+
+    def _reset_duplicate_ui(self) -> None:
+        self._is_detecting_duplicates = False
+        self.progress_bar.setRange(0, 0)
+        self.progress_container.setVisible(False)
+        self.cancel_button.setVisible(False)
+        self.select_folder_button.setEnabled(True)
+        self.scan_button.setEnabled(bool(self._selected_root))
+        self.find_duplicates_button.setEnabled(len(self._all_files) >= 2)
+
+    def _on_duplicate_thread_cleaned_up(self) -> None:
+        self._reset_duplicate_ui()
+        self._dup_thread = None
+        self._dup_worker = None
+
     def shutdown_worker(self) -> None:
         """Safely stop and wait for any running scan or extraction thread during close."""
         worker = self._scan_worker
@@ -358,6 +486,21 @@ class FileExplorerPage(QWidget):
         self._extraction_worker = None
         self._extraction_thread = None
         self._extracting_path = None
+
+        dup_worker = self._dup_worker
+        dup_thread = self._dup_thread
+        if dup_worker is not None:
+            dup_worker.request_cancel()
+        if dup_thread is not None:
+            try:
+                if dup_thread.isRunning():
+                    dup_thread.quit()
+                    dup_thread.wait(3000)
+            except RuntimeError:
+                pass
+        self._dup_worker = None
+        self._dup_thread = None
+        self._is_detecting_duplicates = False
 
     @property
     def is_extracting(self) -> bool:
@@ -445,7 +588,10 @@ class FileExplorerPage(QWidget):
 
         self._reset_scan_ui()
         self._last_result = result
+        self._last_duplicate_result = None
         self._all_files = list(result.files)
+        self.duplicate_panel.setVisible(False)
+        self.find_duplicates_button.setEnabled(len(self._all_files) >= 2)
         self._apply_filters()
 
         if result.errors:

@@ -480,6 +480,25 @@ QPlainTextEdit#ExtractionPreview {
     selection-background-color: #C7D2FE;
 }
 
+/* Duplicate Detection Tree */
+QTreeWidget#DuplicateTree {
+    background-color: #FFFFFF;
+    border: 1px solid #E4E5E9;
+    border-radius: 7px;
+    font-size: 12.5px;
+    color: #18181B;
+    outline: none;
+}
+
+QTreeWidget#DuplicateTree::item {
+    padding: 5px 6px;
+}
+
+QTreeWidget#DuplicateTree::item:selected {
+    background-color: #EEF2FF;
+    color: #18181B;
+}
+
 /* Scrollbars */
 QScrollBar:vertical {
     background: transparent;
