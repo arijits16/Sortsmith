@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -17,12 +17,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.models.classification_result import OllamaStatus
+from app.services.ollama_client import DEFAULT_MODEL_NAME
 from app.ui.pages.dashboard import DashboardPage
 from app.ui.pages.explorer import FileExplorerPage
 from app.ui.pages.history import ActivityHistoryPage
 from app.ui.pages.organizer import AIOrganizerPage
 from app.ui.widgets.components import StatusBadge
 from app.ui.widgets.sidebar import Sidebar
+from app.ui.workers.classification_worker import OllamaStatusWorker
 
 _THEME_PATH = Path(__file__).parent / "styles" / "theme.qss"
 
@@ -49,6 +52,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Sortsmith")
         self.resize(1200, 760)
         self.setMinimumSize(960, 640)
+        self._status_thread: QThread | None = None
+        self._status_worker: OllamaStatusWorker | None = None
 
         root = QWidget(self)
         root_layout = QHBoxLayout(root)
@@ -106,7 +111,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.breadcrumb_label)
         layout.addStretch(1)
 
-        self.ai_badge = StatusBadge("AI Offline · Phase 5", variant="neutral", parent=bar)
+        self.ai_badge = StatusBadge(f"AI · {DEFAULT_MODEL_NAME}", variant="neutral", parent=bar)
         layout.addWidget(self.ai_badge, 0, Qt.AlignmentFlag.AlignVCenter)
         return bar
 
@@ -141,6 +146,8 @@ class MainWindow(QMainWindow):
 
         organizer = AIOrganizerPage(self.page_stack)
         organizer.generate_plan_requested.connect(self._on_placeholder_generate_plan)
+        organizer.check_ollama_requested.connect(self.refresh_ollama_status)
+        organizer.model_changed.connect(self._on_model_changed)
 
         history = ActivityHistoryPage(self.page_stack)
 
@@ -173,20 +180,80 @@ class MainWindow(QMainWindow):
         if isinstance(explorer, FileExplorerPage):
             explorer.choose_folder()
 
+    def _on_model_changed(self, model_name: str) -> None:
+        cleaned = model_name.strip() or DEFAULT_MODEL_NAME
+        explorer = self.pages.get("explorer")
+        if isinstance(explorer, FileExplorerPage):
+            explorer.set_classification_model(cleaned)
+
+    def refresh_ollama_status(self, model_name: str | None = None) -> None:
+        """Check local Ollama availability in a background thread."""
+        if self._status_thread is not None:
+            return
+        organizer = self.pages.get("organizer")
+        target = model_name or (
+            organizer.selected_model if isinstance(organizer, AIOrganizerPage) else DEFAULT_MODEL_NAME
+        )
+
+        thread = QThread(self)
+        worker = OllamaStatusWorker(model=target)
+        worker.moveToThread(thread)
+
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._on_ollama_status_ready)
+        worker.done.connect(thread.quit)
+        worker.done.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_status_thread_cleaned_up)
+
+        self._status_thread = thread
+        self._status_worker = worker
+        thread.start()
+
+    def _on_ollama_status_ready(self, status: object) -> None:
+        if not isinstance(status, OllamaStatus):
+            return
+        organizer = self.pages.get("organizer")
+        if isinstance(organizer, AIOrganizerPage):
+            organizer.apply_ollama_status(status)
+
+        if status.available and status.model_available:
+            self.ai_badge.setText(f"AI Ready · {status.configured_model}")
+            self.ai_badge.set_variant("success")
+        elif status.available:
+            self.ai_badge.setText("AI Model Missing")
+            self.ai_badge.set_variant("warning")
+        else:
+            self.ai_badge.setText("AI Offline")
+            self.ai_badge.set_variant("neutral")
+
+    def _on_status_thread_cleaned_up(self) -> None:
+        self._status_thread = None
+        self._status_worker = None
+
     def _on_placeholder_generate_plan(self, instruction: str) -> None:
         if not instruction:
             self.show_notice(
                 "Enter an organization instruction or pick an example prompt. "
-                "Local AI planning will be activated in Phases 5–6."
+                "Natural-language planning will be activated in Phase 6."
             )
             return
         self.show_notice(
-            "AI organization planning is not active yet — Ollama and agent integration "
-            "will be implemented in Phases 5–6."
+            "AI organization planning is not active yet — agent planning will be implemented in Phase 6."
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:
         explorer = self.pages.get("explorer")
         if isinstance(explorer, FileExplorerPage):
             explorer.shutdown_worker()
+        status_thread = self._status_thread
+        if status_thread is not None:
+            try:
+                if status_thread.isRunning():
+                    status_thread.quit()
+                    status_thread.wait(2000)
+            except RuntimeError:
+                pass
+        self._status_thread = None
+        self._status_worker = None
         super().closeEvent(event)

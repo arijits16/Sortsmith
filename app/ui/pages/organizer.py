@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -13,6 +14,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from app.models.classification_result import OllamaStatus
+from app.services.ollama_client import DEFAULT_MODEL_NAME
 
 from app.ui.widgets.components import (
     CardFrame,
@@ -36,6 +40,8 @@ class AIOrganizerPage(QScrollArea):
     """Natural-language organization request and planning interface."""
 
     generate_plan_requested = Signal(str)
+    check_ollama_requested = Signal(str)
+    model_changed = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -56,12 +62,51 @@ class AIOrganizerPage(QScrollArea):
             content,
         )
         self.model_status_badge = StatusBadge(
-            "Local AI · Offline (Phase 5)",
-            variant="info",
+            "Local AI · Checking...",
+            variant="neutral",
             parent=header,
         )
         header.add_action(self.model_status_badge)
         layout.addWidget(header)
+
+        # Local Ollama runtime configuration card
+        model_card = CardFrame(content)
+        model_layout = QHBoxLayout(model_card)
+        model_layout.setContentsMargins(20, 14, 20, 14)
+        model_layout.setSpacing(12)
+
+        model_info = QVBoxLayout()
+        model_info.setSpacing(2)
+        model_info.addWidget(
+            SectionHeading(
+                "Local Ollama Model",
+                "Used for Phase 5 classification (no external APIs)",
+                model_card,
+            )
+        )
+        self.ollama_status_label = QLabel(
+            f"Default model: {DEFAULT_MODEL_NAME}. Click Check Status to inspect local Ollama.",
+            model_card,
+        )
+        self.ollama_status_label.setObjectName("MutedText")
+        self.ollama_status_label.setWordWrap(True)
+        model_info.addWidget(self.ollama_status_label)
+        model_layout.addLayout(model_info, 1)
+
+        self.model_selector = QComboBox(model_card)
+        self.model_selector.setObjectName("FilterCombo")
+        self.model_selector.setEditable(True)
+        self.model_selector.addItem(DEFAULT_MODEL_NAME)
+        self.model_selector.setCurrentText(DEFAULT_MODEL_NAME)
+        self.model_selector.currentTextChanged.connect(self.model_changed.emit)
+        model_layout.addWidget(self.model_selector)
+
+        self.check_ollama_button = make_secondary_button("Check Status", "cpu", model_card)
+        self.check_ollama_button.clicked.connect(
+            lambda: self.check_ollama_requested.emit(self.selected_model)
+        )
+        model_layout.addWidget(self.check_ollama_button)
+        layout.addWidget(model_card)
 
         # Instruction composer card
         composer_card = CardFrame(content)
@@ -93,7 +138,8 @@ class AIOrganizerPage(QScrollArea):
 
         action_row = QHBoxLayout()
         hint = QLabel(
-            "AI planning becomes active once Ollama and the organization agent are integrated in Phases 5–6.",
+            "Natural-language organization planning becomes active in Phase 6. "
+            "Use Explorer → Classify Files for Phase 5 local AI classification.",
             composer_card,
         )
         hint.setObjectName("MutedText")
@@ -171,3 +217,32 @@ class AIOrganizerPage(QScrollArea):
 
         layout.addStretch(1)
         self.setWidget(content)
+
+    @property
+    def selected_model(self) -> str:
+        return self.model_selector.currentText().strip() or DEFAULT_MODEL_NAME
+
+    def apply_ollama_status(self, status: OllamaStatus) -> None:
+        """Update model selector choices and status badge from a live check."""
+        self.ollama_status_label.setText(status.message)
+
+        current = self.selected_model
+        if status.installed_models:
+            self.model_selector.blockSignals(True)
+            self.model_selector.clear()
+            choices = list(status.installed_models)
+            if current not in choices:
+                choices.insert(0, current)
+            self.model_selector.addItems(choices)
+            self.model_selector.setCurrentText(current)
+            self.model_selector.blockSignals(False)
+
+        if status.available and status.model_available:
+            self.model_status_badge.setText(f"Ready · {status.configured_model}")
+            self.model_status_badge.set_variant("success")
+        elif status.available:
+            self.model_status_badge.setText("Model missing")
+            self.model_status_badge.set_variant("warning")
+        else:
+            self.model_status_badge.setText("Ollama offline")
+            self.model_status_badge.set_variant("neutral")

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.models.classification_result import BatchClassificationResult
 from app.models.duplicate_group import DuplicateDetectionStatus, DuplicateScanResult
 from app.models.extraction_result import ExtractionResult
 from app.models.file_metadata import (
@@ -30,6 +31,8 @@ from app.models.file_metadata import (
     format_file_size,
 )
 from app.services.filesystem_scanner import validate_scan_root
+from app.services.ollama_client import DEFAULT_MODEL_NAME
+from app.ui.widgets.classification_panel import ClassificationPanel
 from app.ui.widgets.components import (
     CardFrame,
     SearchInput,
@@ -42,6 +45,7 @@ from app.ui.widgets.empty_state import EmptyState
 from app.ui.widgets.extraction_panel import ExtractionPanel
 from app.ui.widgets.icons import render_icon
 from app.ui.widgets.page_header import PageHeader
+from app.ui.workers.classification_worker import ClassificationWorker
 from app.ui.workers.duplicate_worker import DuplicateWorker
 from app.ui.workers.extraction_worker import ExtractionWorker
 from app.ui.workers.scan_worker import ScanWorker
@@ -68,6 +72,7 @@ class FileExplorerPage(QWidget):
     scan_completed = Signal(object)
     extraction_completed = Signal(object)
     duplicates_completed = Signal(object)
+    classification_completed = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -75,6 +80,9 @@ class FileExplorerPage(QWidget):
         self._selected_root: str = ""
         self._last_result: ScanResult | None = None
         self._last_duplicate_result: DuplicateScanResult | None = None
+        self._last_classification_result: BatchClassificationResult | None = None
+        self._classification_model: str = DEFAULT_MODEL_NAME
+        self._extraction_cache: dict[str, ExtractionResult] = {}
         self._all_files: list[FileMetadata] = []
         self._displayed_files: list[FileMetadata] = []
         self._scan_thread: QThread | None = None
@@ -86,6 +94,9 @@ class FileExplorerPage(QWidget):
         self._dup_thread: QThread | None = None
         self._dup_worker: DuplicateWorker | None = None
         self._is_detecting_duplicates: bool = False
+        self._cls_thread: QThread | None = None
+        self._cls_worker: ClassificationWorker | None = None
+        self._is_classifying: bool = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -110,6 +121,11 @@ class FileExplorerPage(QWidget):
         self.find_duplicates_button.setEnabled(False)
         self.find_duplicates_button.clicked.connect(self.start_duplicate_detection)
         header.add_action(self.find_duplicates_button)
+
+        self.classify_button = make_secondary_button("Classify Files", "sparkles", header)
+        self.classify_button.setEnabled(False)
+        self.classify_button.clicked.connect(self.start_classification)
+        header.add_action(self.classify_button)
 
         self.cancel_button = make_secondary_button("Cancel", parent=header)
         self.cancel_button.setVisible(False)
@@ -246,6 +262,14 @@ class FileExplorerPage(QWidget):
         self.duplicate_panel.setVisible(False)
         layout.addWidget(self.duplicate_panel)
 
+        # Read-only AI classification panel (shown when user runs Classify Files)
+        self.classification_panel = ClassificationPanel(self)
+        self.classification_panel.close_requested.connect(
+            lambda: self.classification_panel.setVisible(False)
+        )
+        self.classification_panel.setVisible(False)
+        layout.addWidget(self.classification_panel)
+
     @property
     def selected_root(self) -> str:
         return self._selected_root
@@ -293,9 +317,13 @@ class FileExplorerPage(QWidget):
         # Clear stale results only when switching to a newly selected folder.
         self._last_result = None
         self._last_duplicate_result = None
+        self._last_classification_result = None
+        self._extraction_cache.clear()
         self._all_files = []
         self.find_duplicates_button.setEnabled(False)
+        self.classify_button.setEnabled(False)
         self.duplicate_panel.setVisible(False)
+        self.classification_panel.setVisible(False)
         self._set_table_rows([])
         self.summary_label.setText("Folder selected. Click Scan Folder to discover files.")
         self.warning_badge.setVisible(False)
@@ -361,11 +389,126 @@ class FileExplorerPage(QWidget):
     def last_duplicate_result(self) -> DuplicateScanResult | None:
         return self._last_duplicate_result
 
+    @property
+    def is_classifying(self) -> bool:
+        return self._is_classifying
+
+    @property
+    def classification_model(self) -> str:
+        return self._classification_model
+
+    def set_classification_model(self, model_name: str) -> None:
+        """Update the configured Ollama model used for batch classification."""
+        cleaned = model_name.strip()
+        if cleaned:
+            self._classification_model = cleaned
+
     def _cancel_active_task(self) -> None:
         if self._is_scanning:
             self.cancel_scan()
         elif self._is_detecting_duplicates:
             self.cancel_duplicate_detection()
+        elif self._is_classifying:
+            self.cancel_classification()
+
+    def start_classification(self) -> bool:
+        """Run sequential local Ollama classification on the scanned files."""
+        if self._is_classifying:
+            self.notice_requested.emit("File classification is already in progress.")
+            return False
+        if self._is_scanning or self._is_detecting_duplicates:
+            self.notice_requested.emit("Wait for the current task to finish before classifying.")
+            return False
+        if not self._all_files:
+            self.notice_requested.emit("Scan a folder before running classification.")
+            return False
+
+        self._is_classifying = True
+        self.select_folder_button.setEnabled(False)
+        self.scan_button.setEnabled(False)
+        self.find_duplicates_button.setEnabled(False)
+        self.classify_button.setEnabled(False)
+        self.cancel_button.setVisible(True)
+        self.progress_container.setVisible(True)
+        self.progress_bar.setRange(0, len(self._all_files))
+        self.progress_bar.setValue(0)
+        self.progress_label.setText(
+            f"Classifying 0/{len(self._all_files)} files with {self._classification_model}..."
+        )
+
+        thread = QThread(self)
+        worker = ClassificationWorker(
+            self._all_files,
+            model=self._classification_model,
+            extraction_cache=self._extraction_cache,
+        )
+        worker.moveToThread(thread)
+
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_classification_progress)
+        worker.finished.connect(self._on_classification_finished)
+        worker.failed.connect(self._on_classification_failed)
+        worker.done.connect(thread.quit)
+        worker.done.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_classification_thread_cleaned_up)
+
+        self._cls_thread = thread
+        self._cls_worker = worker
+        thread.start()
+        return True
+
+    def cancel_classification(self) -> None:
+        if self._cls_worker is not None and self._is_classifying:
+            self.progress_label.setText("Cancelling classification...")
+            self._cls_worker.request_cancel()
+
+    def _on_classification_progress(self, done: int, total: int, filename: str) -> None:
+        self.progress_bar.setRange(0, max(1, total))
+        self.progress_bar.setValue(done)
+        self.progress_label.setText(f"Classifying... {done}/{total} ({filename})")
+
+    def _on_classification_finished(self, result: object) -> None:
+        if not isinstance(result, BatchClassificationResult):
+            self._on_classification_failed("Classifier returned an unexpected result.")
+            return
+
+        self._reset_classification_ui()
+        self._last_classification_result = result
+        self.classification_panel.show_result(result)
+        self.classification_panel.setVisible(True)
+
+        if result.failed_count:
+            self.notice_requested.emit(
+                f"Classification finished with {result.failed_count} failed item(s). "
+                "Ensure Ollama is running and the selected model is installed."
+            )
+        elif result.cancelled:
+            self.notice_requested.emit(
+                f"Classification cancelled after {len(result.results)} file(s)."
+            )
+
+        self.classification_completed.emit(result)
+
+    def _on_classification_failed(self, message: str) -> None:
+        logger.error("Classification worker failed: %s", message)
+        self._reset_classification_ui()
+        self.notice_requested.emit(f"Classification failed: {message}")
+
+    def _reset_classification_ui(self) -> None:
+        self._is_classifying = False
+        self.progress_bar.setRange(0, 0)
+        self.progress_container.setVisible(False)
+        self.cancel_button.setVisible(False)
+        self.select_folder_button.setEnabled(True)
+        self.scan_button.setEnabled(bool(self._selected_root))
+        self.find_duplicates_button.setEnabled(len(self._all_files) >= 2)
+        self.classify_button.setEnabled(bool(self._all_files))
+
+    def _on_classification_thread_cleaned_up(self) -> None:
+        self._reset_classification_ui()
+        self._cls_thread = None
+        self._cls_worker = None
 
     def start_duplicate_detection(self) -> bool:
         """Run read-only SHA-256 duplicate detection on the last scanned files."""
@@ -502,6 +645,21 @@ class FileExplorerPage(QWidget):
         self._dup_thread = None
         self._is_detecting_duplicates = False
 
+        cls_worker = self._cls_worker
+        cls_thread = self._cls_thread
+        if cls_worker is not None:
+            cls_worker.request_cancel()
+        if cls_thread is not None:
+            try:
+                if cls_thread.isRunning():
+                    cls_thread.quit()
+                    cls_thread.wait(3000)
+            except RuntimeError:
+                pass
+        self._cls_worker = None
+        self._cls_thread = None
+        self._is_classifying = False
+
     @property
     def is_extracting(self) -> bool:
         return self._extracting_path is not None
@@ -560,6 +718,7 @@ class FileExplorerPage(QWidget):
             self._on_extraction_failed("Extractor returned an unexpected result.")
             return
         self._extracting_path = None
+        self._extraction_cache[result.source_path] = result
         self.extraction_panel.setVisible(True)
         self.extraction_panel.show_result(result)
         self.extraction_completed.emit(result)
@@ -589,9 +748,13 @@ class FileExplorerPage(QWidget):
         self._reset_scan_ui()
         self._last_result = result
         self._last_duplicate_result = None
+        self._last_classification_result = None
+        self._extraction_cache.clear()
         self._all_files = list(result.files)
         self.duplicate_panel.setVisible(False)
+        self.classification_panel.setVisible(False)
         self.find_duplicates_button.setEnabled(len(self._all_files) >= 2)
+        self.classify_button.setEnabled(bool(self._all_files))
         self._apply_filters()
 
         if result.errors:

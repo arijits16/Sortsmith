@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+from app.models.classification_result import (
+    CLASSIFICATION_CATEGORIES,
+    BatchClassificationResult,
+    ClassificationResult,
+    ClassificationStatus,
+    OllamaStatus,
+)
 from app.models.duplicate_group import (
     DuplicateDetectionStatus,
     DuplicateError,
@@ -23,6 +30,10 @@ from app.models.file_metadata import (
 )
 
 __all__ = [
+    "BatchClassificationResult",
+    "CLASSIFICATION_CATEGORIES",
+    "ClassificationResult",
+    "ClassificationStatus",
     "DuplicateDetectionStatus",
     "DuplicateError",
     "DuplicateFile",
@@ -33,6 +44,7 @@ __all__ = [
     "ExtractionStatus",
     "FILE_CATEGORIES",
     "FileMetadata",
+    "OllamaStatus",
     "ScanError",
     "ScanResult",
     "format_file_size",

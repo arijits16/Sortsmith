@@ -126,12 +126,34 @@ Read-only exact duplicate detection using a multi-stage algorithm:
 
 No files are ever automatically selected, moved, or deleted.
 
+## Local LLM Classification (Phase 5)
+
+Sortsmith integrates with a local **Ollama** runtime (`http://127.0.0.1:11434`) to classify scanned files without sending data to external APIs.
+
+Default model: `qwen2.5:3b` (configurable in **AI Organizer**).
+
+```powershell
+# Pull the default model in Ollama
+ollama pull qwen2.5:3b
+ollama list
+```
+
+Controlled category taxonomy:
+- `Work`, `Education`, `Finance`, `Personal`, `Projects`, `Media`, `Software and Development`, `Other`
+
+Safeguards:
+- Strict JSON schema validation and allowlisted category enforcement
+- Extracted document content is isolated inside `<untrusted_document_content>` tags and never placed in system prompts
+- Conservative sequential batch inference on a background thread with progress and cancellation
+- Reuses cached extraction results during a session; unsupported formats are classified from metadata only
+- Never runs automatically during scanning; never executes filesystem commands
+
 ## Known Limitations
 
 - OCR for scanned/image-only PDFs is not implemented.
-- Ollama AI classification, semantic search, organization planning, safe file movement, undo, and SQLite persistence belong to later phases.
+- Natural-language organization planning, agent decision-making, safe file movement, undo, and SQLite persistence belong to later phases.
 - Dashboard statistics remain placeholder (`—`) until later integration.
-- Inaccessible directories/files are logged and counted as non-fatal errors.
+- Classification requires a running local Ollama instance with the selected model installed.
 
 ## Current Development Phase
 
@@ -139,5 +161,6 @@ No files are ever automatically selected, moved, or deleted.
 - **Phase 1: Desktop Application Foundation** — Complete (`bfd62fa`).
 - **Phase 2: Filesystem Scanning** — Complete (`e0d4f56`).
 - **Phase 3: Document Content Extraction** — Complete (`d0b8d9e`).
-- **Phase 4: Duplicate Detection** — Complete (awaiting approval to begin Phase 5).
+- **Phase 4: Duplicate Detection** — Complete (`53af51f`).
+- **Phase 5: Local LLM Integration & File Classification** — Complete.
 
