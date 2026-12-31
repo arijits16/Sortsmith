@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -19,10 +20,15 @@ from PySide6.QtWidgets import (
 )
 
 from app.database.operation_repository import DEFAULT_DB_PATH, OperationRepository
-from app.models.classification_result import OllamaStatus
+from app.database.state_repository import StateRepository
+from app.models.classification_result import BatchClassificationResult, OllamaStatus
+from app.models.duplicate_group import DuplicateScanResult
 from app.models.execution_result import ExecutionResult
+from app.models.file_metadata import ScanResult
+from app.models.operation_record import OperationStatus, OperationType
 from app.models.organization_action import ActionType, ValidationStatus
 from app.models.organization_plan import OrganizationPlan
+from app.services.document_extractor import is_supported_extension
 from app.services.ollama_client import DEFAULT_MODEL_NAME
 from app.services.operation_executor import OperationExecutor
 from app.services.undo_service import UndoService
@@ -62,7 +68,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Sortsmith")
         self.resize(1200, 760)
         self.setMinimumSize(960, 640)
-        self.operation_repository = OperationRepository(db_path or DEFAULT_DB_PATH)
+        db = db_path or DEFAULT_DB_PATH
+        self.operation_repository = OperationRepository(db)
+        self.state_repository = StateRepository(db)
         self.operation_executor = OperationExecutor(self.operation_repository)
         self.undo_service = UndoService(self.operation_repository)
         self._status_thread: QThread | None = None
@@ -106,7 +114,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
 
         self.navigate_to("dashboard")
+        self._register_shortcuts()
+        self._restore_persisted_state()
         self.refresh_history()
+        self._check_startup_recovery()
 
     def _build_top_bar(self, parent: QWidget) -> QFrame:
         bar = QFrame(parent)
@@ -161,6 +172,9 @@ class MainWindow(QMainWindow):
 
         explorer = FileExplorerPage(self.page_stack)
         explorer.notice_requested.connect(self.show_notice)
+        explorer.scan_completed.connect(self._on_explorer_scan_completed)
+        explorer.duplicates_completed.connect(self._on_explorer_duplicates_completed)
+        explorer.classification_completed.connect(self._on_explorer_classification_completed)
 
         organizer = AIOrganizerPage(self.page_stack)
         organizer.generate_plan_requested.connect(self._on_generate_plan_requested)
@@ -210,6 +224,78 @@ class MainWindow(QMainWindow):
         explorer = self.pages.get("explorer")
         if isinstance(explorer, FileExplorerPage):
             explorer.set_classification_model(cleaned)
+        self.state_repository.set_preference("selected_model", cleaned)
+
+    def _register_shortcuts(self) -> None:
+        for index, key in enumerate(("dashboard", "explorer", "organizer", "history"), start=1):
+            shortcut = QShortcut(QKeySequence(f"Ctrl+{index}"), self)
+            shortcut.activated.connect(lambda k=key: self.navigate_to(k))
+
+    def _restore_persisted_state(self) -> None:
+        saved_model = self.state_repository.get_preference("selected_model")
+        if saved_model:
+            organizer = self.pages.get("organizer")
+            if isinstance(organizer, AIOrganizerPage):
+                organizer.model_selector.blockSignals(True)
+                organizer.model_selector.setCurrentText(saved_model)
+                organizer.model_selector.blockSignals(False)
+            explorer = self.pages.get("explorer")
+            if isinstance(explorer, FileExplorerPage):
+                explorer.set_classification_model(saved_model)
+
+        saved_workspace = self.state_repository.get_preference("last_workspace")
+        last_scan_at = self.state_repository.get_preference("last_scan_at")
+        if saved_workspace:
+            dashboard = self.pages.get("dashboard")
+            if isinstance(dashboard, DashboardPage):
+                dashboard.set_workspace(saved_workspace, last_scan_at)
+
+    def _check_startup_recovery(self) -> None:
+        try:
+            report = self.undo_service.inspect_incomplete_operations()
+        except Exception:
+            return
+        if report.incomplete_count > 0:
+            self.show_notice(
+                f"Startup recovery inspected {report.incomplete_count} incomplete operation(s): "
+                f"{report.resolved_count} resolved, {report.needs_attention_count} need manual review."
+            )
+
+    def _on_explorer_scan_completed(self, result: object) -> None:
+        if not isinstance(result, ScanResult):
+            return
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+        self.state_repository.set_preference("last_workspace", result.root_path)
+        self.state_repository.set_preference("last_scan_at", timestamp)
+        supported_count = sum(1 for item in result.files if is_supported_extension(item.extension))
+        dashboard = self.pages.get("dashboard")
+        if isinstance(dashboard, DashboardPage):
+            dashboard.set_workspace(result.root_path, timestamp)
+            dashboard.update_scan_stats(
+                file_count=result.file_count,
+                total_size_bytes=result.total_size_bytes,
+                supported_doc_count=supported_count,
+                category_counts=result.category_counts,
+                last_scan_text=timestamp,
+            )
+
+    def _on_explorer_duplicates_completed(self, result: object) -> None:
+        if not isinstance(result, DuplicateScanResult):
+            return
+        dashboard = self.pages.get("dashboard")
+        if isinstance(dashboard, DashboardPage):
+            dashboard.update_duplicate_stats(result.group_count, result.total_extra_copies)
+
+    def _on_explorer_classification_completed(self, batch: object) -> None:
+        if not isinstance(batch, BatchClassificationResult):
+            return
+        self.state_repository.save_classifications(batch.results)
+        dashboard = self.pages.get("dashboard")
+        if isinstance(dashboard, DashboardPage):
+            dashboard.update_classification_caption(
+                batch.classified_count + batch.uncertain_count,
+                len(batch.results),
+            )
 
     def refresh_ollama_status(self, model_name: str | None = None) -> None:
         """Check local Ollama availability in a background thread."""
@@ -306,6 +392,7 @@ class MainWindow(QMainWindow):
         if isinstance(organizer, AIOrganizerPage):
             organizer.set_planning_busy(False)
             if isinstance(plan, OrganizationPlan):
+                self.state_repository.save_plan_summary(plan)
                 organizer.show_plan(plan)
                 self.show_notice(
                     f"Generated proposal {plan.plan_id} ({plan.affected_count} move(s), "
@@ -326,9 +413,24 @@ class MainWindow(QMainWindow):
         self._planner_worker = None
 
     def refresh_history(self) -> None:
+        try:
+            records = self.operation_repository.list_all()
+        except Exception as exc:
+            self.show_notice(f"Unable to read operation journal: {exc}")
+            return
         history = self.pages.get("history")
         if isinstance(history, ActivityHistoryPage):
-            history.set_records(self.operation_repository.list_all())
+            history.set_records(records)
+        dashboard = self.pages.get("dashboard")
+        if isinstance(dashboard, DashboardPage):
+            dashboard.update_recent_activity(records)
+            completed_moves = sum(
+                1
+                for r in records
+                if r.operation_type is OperationType.MOVE
+                and r.status is OperationStatus.COMPLETED
+            )
+            dashboard.update_organized_count(completed_moves)
 
     def _on_execute_plan_requested(self, plan: object) -> None:
         if not isinstance(plan, OrganizationPlan):

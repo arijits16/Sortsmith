@@ -168,10 +168,27 @@ Sortsmith executes only explicitly user-approved, validated `MOVE` actions using
 
 Rollback cannot be guaranteed if a file is externally moved, deleted, modified, or if another file occupies the original path.
 
+## Complete User Workflow (Phase 8)
+
+1. Launch Sortsmith (`python -m app.main`).
+2. Select a workspace folder from **Dashboard** or **Explorer**.
+3. Click **Scan Folder** to recursively inspect files (Dashboard updates live with real counts, size, supported documents, and last scan time).
+4. Search and filter discovered files in **Explorer**.
+5. Select any PDF, DOCX, TXT, or CSV file and click **Extract Text** to preview content read-only.
+6. Click **Find Duplicates** to identify exact SHA-256 duplicates without modifying or deleting files.
+7. Check local Ollama model readiness in **AI Organizer** (`qwen2.5:3b` default, configurable) and click **Classify Files** in **Explorer**.
+8. Enter natural-language organization instructions in **AI Organizer** and click **Generate Plan**.
+9. Review proposed moves, validation statuses (`Proposed`, `Validated`, `Invalid`, `Needs review`), reasons, and warnings.
+10. Click **Approve & Execute Plan** and confirm inside the summary dialog.
+11. Monitor safe background execution progress (cancellable cleanly between operations).
+12. Inspect persisted operation records in **Activity History** and Dashboard's **Recent Activity**.
+13. Undo completed moves safely when the original path remains free.
+
+Keyboard shortcuts: `Ctrl+1` (Dashboard), `Ctrl+2` (Explorer), `Ctrl+3` (AI Organizer), `Ctrl+4` (Activity History).
+
 ## Known Limitations
 
 - OCR for scanned/image-only PDFs is not implemented.
-- Dashboard statistics remain placeholder (`—`) until Phase 8 full UI integration.
 - Classification and intent parsing require a running local Ollama instance with the selected model installed.
 - PyInstaller packaging and final optimization are deferred to Phase 9.
 
@@ -184,5 +201,6 @@ Rollback cannot be guaranteed if a file is externally moved, deleted, modified, 
 - **Phase 4: Duplicate Detection** — Complete (`53af51f`).
 - **Phase 5: Local LLM Integration & File Classification** — Complete (`e82f9c6`).
 - **Phase 6: Agent & Organization Planner** — Complete (`8e8aabf`).
-- **Phase 7: Safe Execution & Undo** — Complete.
+- **Phase 7: Safe Execution & Undo** — Complete (`9ada5f8`).
+- **Phase 8: Full UI Integration** — Complete.
 
