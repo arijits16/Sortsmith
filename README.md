@@ -2,26 +2,77 @@
 
 **Less clutter. More structure.**
 
-Sortsmith is a local, AI-powered Windows desktop file management and organization application. It scans local directories, extracts file metadata and supported document content, classifies files, detects exact duplicates, and generates explainable organization plans from natural-language instructions. Users review and explicitly approve proposed changes before execution.
+Sortsmith is a local, AI-powered Windows desktop file management and organization application. It recursively scans local directories, extracts text from supported documents, detects exact duplicates via SHA-256, classifies files using a local Ollama model, generates explainable organization plans from natural-language instructions, and executes **only user-approved** moves with a persistent SQLite journal and safe undo.
+
+---
+
+## Key Features
+
+- **Workspace Dashboard:** Live metrics (total files, total size, supported documents, duplicates found, organized moves, last scan timestamp) and recent operation journal activity.
+- **File Explorer:** Native folder picker (`QFileDialog`), read-only iterative recursive scanning, live filename search, category filter, and symlink/junction protection.
+- **Document Content Extraction:** On-demand, read-only extraction for **PDF** (PyMuPDF), **DOCX** (`python-docx`), **TXT** (stdlib with binary rejection and encoding fallback), and **CSV** (stdlib `csv` with delimiter sniffing and row caps).
+- **Exact Duplicate Detection:** Two-stage size pre-filtering + chunked SHA-256 hashing with pre/post metadata consistency checks.
+- **Local AI Classification:** Local-only **Ollama** integration (`qwen2.5:3b` default, configurable) using strict JSON schema validation, allowlisted categories, and prompt-injection isolation.
+- **Agent & Organization Planner:** Translates natural-language requests into logical folder rules, deterministically resolves destinations strictly within the selected root, flags conflicts/traversal/invalid names, and previews proposals before any change.
+- **Safe Execution, Journal & Undo:** Explicit confirmation dialog, just-in-time TOCTOU revalidation, atomic same-filesystem `os.rename`, verified cross-filesystem (`EXDEV`) moves, SQLite WAL journal, safe non-overwriting undo, and startup incomplete-operation inspection.
+- **Windows Packaging:** Distributable PyInstaller build with embedded icon, theme stylesheet, and `%LOCALAPPDATA%\Sortsmith` persistence.
+
+---
+
+## Architecture
+
+Modular monolithic desktop application with strict separation of concerns:
+
+```text
+Sortsmith/
+├── app/
+│   ├── assets/             # Windows icon (sortsmith.ico)
+│   ├── agent/              # Intent parser, plan generator, organization agent
+│   ├── core/               # Reserved core package
+│   ├── database/           # SQLite repositories (operations + app state)
+│   ├── models/             # Immutable typed dataclasses and enums
+│   ├── services/           # Scanner, extractor, duplicate detector, Ollama, classifier, executor, undo
+│   ├── ui/
+│   │   ├── pages/          # Dashboard, Explorer, AI Organizer, Activity History
+│   │   ├── widgets/        # Reusable cards, dialogs, panels, sidebar, SVG icons
+│   │   ├── workers/        # QThread background workers
+│   │   ├── styles/         # Light-theme QSS stylesheet
+│   │   └── main_window.py
+│   ├── utils/              # PyInstaller-safe resource/data paths & app metadata
+│   └── main.py
+├── tests/                  # Automated unit, safety, UI, and integration tests
+├── docs/
+├── data/                   # Local dev SQLite DB (ignored by Git)
+├── AGENTS.md
+├── pyproject.toml
+├── README.md
+└── requirements.txt
+```
+
+---
 
 ## Technology Stack
 
 - **Language:** Python 3.12+ (target: Python 3.12.10)
 - **Desktop UI:** PySide6 (Windows)
-- **Persistence:** SQLite (`sqlite3` standard library)
-- **Local LLM Runtime:** Ollama (default target model: Qwen 2.5 3B Instruct, configurable)
-- **Document Extraction (planned):** PyMuPDF (PDF), `python-docx` (DOCX), stdlib (TXT, CSV)
+- **Persistence:** SQLite (`sqlite3`, WAL mode)
+- **Local LLM Runtime:** Ollama (`qwen2.5:3b` default, configurable)
+- **Document Extraction:** PyMuPDF (`pymupdf`), `python-docx`, Python stdlib (TXT, CSV)
 - **Testing:** pytest
-- **Packaging (planned):** PyInstaller (Windows)
+- **Packaging:** PyInstaller (Windows `--onedir --windowed`)
 
-## Development Environment Setup
+---
 
-Prerequisites:
-- Python 3.12 or newer
+## Prerequisites
+
+- Windows 10/11
+- Python 3.12 or newer (for development)
 - Git
-- Ollama (for AI phases; see `AGENTS.md`)
+- **Ollama** (installed separately for AI classification and organization planning)
 
-Create the virtual environment and install initial dependencies in Windows PowerShell:
+---
+
+## Development Setup
 
 ```powershell
 py -3.12 -m venv .venv
@@ -30,177 +81,135 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-## Windows PowerShell Activation
+### Ollama & Model Setup
+
+Ollama and its model weights are **not** bundled inside the Sortsmith executable. Install Ollama separately, ensure the local service is running on `http://127.0.0.1:11434`, and pull a model:
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
+ollama pull qwen2.5:3b
+ollama list
 ```
 
-## Running the Application
+Any installed local Ollama model can be selected in **AI Organizer → Local Ollama Model**.
 
+---
+
+## Running & Testing
+
+Run from source:
 ```powershell
 .\.venv\Scripts\Activate.ps1
 python -m app.main
 ```
 
-## Running Tests
-
+Run the complete automated test suite (no live Ollama required; tests use mocks and isolated temporary directories):
 ```powershell
 .\.venv\Scripts\Activate.ps1
-pytest
+python -m pytest -v
 ```
 
-## Project Structure
+Keyboard shortcuts:
+- `Ctrl+1` — Dashboard
+- `Ctrl+2` — Explorer
+- `Ctrl+3` — AI Organizer
+- `Ctrl+4` — Activity History
 
+---
+
+## Windows Packaging (PyInstaller)
+
+Install PyInstaller in the virtual environment (if not already installed):
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install pyinstaller
+```
+
+Build the standalone Windows folder bundle:
+```powershell
+.\.venv\Scripts\python.exe -m PyInstaller `
+  --noconfirm --clean --onedir --windowed `
+  --name Sortsmith `
+  --icon app/assets/sortsmith.ico `
+  --add-data "app/ui/styles/theme.qss;app/ui/styles" `
+  --exclude-module pytest `
+  --exclude-module PySide6.QtWebEngineCore `
+  --exclude-module PySide6.QtWebEngineWidgets `
+  --exclude-module PySide6.Qt3DCore `
+  --exclude-module PySide6.Qt3DRender `
+  --exclude-module PySide6.QtMultimedia `
+  --exclude-module PySide6.QtQuick `
+  --exclude-module PySide6.QtQml `
+  app/main.py
+```
+
+Output executable:
 ```text
-Sortsmith/
-├── app/
-│   ├── ui/
-│   │   ├── pages/
-│   │   ├── widgets/
-│   │   └── styles/
-│   ├── core/
-│   ├── agent/
-│   ├── services/
-│   ├── database/
-│   ├── utils/
-│   └── main.py
-├── tests/
-├── docs/
-├── data/
-├── samples/
-│   └── sample_files/
-├── AGENTS.md
-├── README.md
-└── requirements.txt
+dist\Sortsmith\Sortsmith.exe
 ```
 
-## Installing Dependencies
+When running as a packaged executable, persistent SQLite data is stored under `%LOCALAPPDATA%\Sortsmith\sortsmith.db`.
 
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
+---
 
-Dependencies installed:
-- `PySide6` (desktop UI)
-- `pytest` (automated tests)
-- `PyMuPDF` (PDF text extraction)
-- `python-docx` (DOCX text extraction)
+## Complete User Workflow
 
-## Current Scanning Capabilities (Phase 2)
-
-- Native Windows folder selection via `QFileDialog`
-- Read-only recursive directory traversal using iterative `os.scandir()` (never modifies, moves, renames, or deletes files)
-- Structured metadata collection: filename, absolute path, extension, byte size, modified timestamp, parent directory, relative location, and extension-based category
-- Safe handling of spaces, Unicode paths, `PermissionError` / `OSError`, disappearing files, and skipping of symlinks/Windows junctions
-- Non-blocking background execution using `QThread` + `ScanWorker` with progress indication and cooperative cancellation
-- Live Explorer search by filename and filtering by category (`Documents`, `Spreadsheets`, `Presentations`, `Images`, `Videos`, `Audio`, `Archives`, `Code`, `Other`)
-
-## Document Content Extraction (Phase 3)
-
-Sortsmith supports read-only, user-initiated text extraction from discovered files in the **File Explorer** preview panel:
-
-| Format | Library | Notes |
-| --- | --- | --- |
-| PDF (`.pdf`) | PyMuPDF (`fitz`) | Preserves page boundaries; reports page counts; no OCR on image-only pages |
-| DOCX (`.docx`) | `python-docx` | Paragraphs, tables in reading order, and deduplicated headers/footers |
-| TXT (`.txt`) | Python stdlib | UTF-8/BOM, UTF-16 BOM, `cp1252`, `latin-1` fallback with binary rejection |
-| CSV (`.csv`) | Python stdlib `csv` | Delimiter sniffing (`,`, `;`, tab, `\|`), row cap, graceful malformed row handling |
-
-Safeguards:
-- Configurable file-size limit (default 25 MB; returns `TOO_LARGE`)
-- Configurable character limit (default 100,000 chars), PDF page cap (200), and CSV row cap (1,000) with explicit truncation metadata
-- Never runs automatically during scanning, never modifies files, never executes embedded content, and never logs full extracted text
-
-## Duplicate Detection (Phase 4)
-
-Read-only exact duplicate detection using a multi-stage algorithm:
-1. Group scanned files inside the selected root by byte size.
-2. Exclude files with unique sizes.
-3. Compute chunked SHA-256 digests (default 1 MiB chunks) only for potential duplicates.
-4. Re-check file size and modification timestamp before and after hashing; discard unreliable hashes if a file changes during read.
-5. Group verified matching digests and return groups with two or more files, showing duplicated storage and copy counts in the **Explorer** duplicate panel.
-
-No files are ever automatically selected, moved, or deleted.
-
-## Local LLM Classification (Phase 5)
-
-Sortsmith integrates with a local **Ollama** runtime (`http://127.0.0.1:11434`) to classify scanned files without sending data to external APIs.
-
-Default model: `qwen2.5:3b` (configurable in **AI Organizer**).
-
-```powershell
-# Pull the default model in Ollama
-ollama pull qwen2.5:3b
-ollama list
-```
-
-Controlled category taxonomy:
-- `Work`, `Education`, `Finance`, `Personal`, `Projects`, `Media`, `Software and Development`, `Other`
-
-Safeguards:
-- Strict JSON schema validation and allowlisted category enforcement
-- Extracted document content is isolated inside `<untrusted_document_content>` tags and never placed in system prompts
-- Conservative sequential batch inference on a background thread with progress and cancellation
-- Reuses cached extraction results during a session; unsupported formats are classified from metadata only
-- Never runs automatically during scanning; never executes filesystem commands
-
-## Agent & Organization Planning (Phase 6)
-
-Sortsmith includes a transparent planning layer (`app/agent/`) that converts natural-language instructions into validated, proposal-only organization plans:
-
-1. **Intent parsing (`intent_parser.py`):** Translates user instructions via local Ollama into logical folder names and category/keyword/extension rules. Document content is never placed inside the intent system prompt.
-2. **Deterministic planning & validation (`plan_generator.py`):** Resolves proposed destinations strictly inside the selected root, rejects path traversal/absolute external paths/invalid Windows folder names, detects existing destination paths and duplicate destination filenames, and marks uncertain files as `Needs review`.
-3. **Plan preview (`AI Organizer`):** Displays proposed actions, statuses (`Proposed`, `Validated`, `Invalid`, `Needs review`), reasons, warnings, and a **Reject Plan** action. No folders are created and no files are moved.
-
-## Safe Execution, Journal & Undo (Phase 7)
-
-Sortsmith executes only explicitly user-approved, validated `MOVE` actions using deterministic Python services (`operation_validator.py`, `operation_executor.py`, `undo_service.py`):
-
-- **Explicit approval:** Requires clicking **Approve & Execute Plan** and confirming the summary dialog.
-- **Just-in-time validation:** Revalidates source existence, root containment, absence of symlinks/junctions, file size/hash consistency, and destination non-existence immediately before each move.
-- **Atomic & cross-filesystem safety:** Uses `os.rename` on the same filesystem (never overwrites). Cross-filesystem moves copy to a unique temp file, verify size and SHA-256, rename into place, and only then remove the source inside the controlled move.
-- **SQLite operation journal (`data/sortsmith.db`):** Records `PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `ROLLED_BACK`, and `NEEDS_RECOVERY` states without storing document contents.
-- **Safe undo & restart recovery:** Restores completed moves only when the original path is free and inside root. Incomplete operations after restart are inspected without overwriting or deleting files.
-
-Rollback cannot be guaranteed if a file is externally moved, deleted, modified, or if another file occupies the original path.
-
-## Complete User Workflow (Phase 8)
-
-1. Launch Sortsmith (`python -m app.main`).
+1. Launch Sortsmith.
 2. Select a workspace folder from **Dashboard** or **Explorer**.
-3. Click **Scan Folder** to recursively inspect files (Dashboard updates live with real counts, size, supported documents, and last scan time).
+3. Click **Scan Folder** to recursively inspect files and update live Dashboard stats.
 4. Search and filter discovered files in **Explorer**.
-5. Select any PDF, DOCX, TXT, or CSV file and click **Extract Text** to preview content read-only.
-6. Click **Find Duplicates** to identify exact SHA-256 duplicates without modifying or deleting files.
-7. Check local Ollama model readiness in **AI Organizer** (`qwen2.5:3b` default, configurable) and click **Classify Files** in **Explorer**.
-8. Enter natural-language organization instructions in **AI Organizer** and click **Generate Plan**.
+5. Select any PDF, DOCX, TXT, or CSV file and click **Extract Text** for read-only preview.
+6. Click **Find Duplicates** to locate exact SHA-256 duplicate groups.
+7. Check Ollama status in **AI Organizer** and click **Classify Files** in **Explorer**.
+8. Enter natural-language organization instructions and click **Generate Plan**.
 9. Review proposed moves, validation statuses (`Proposed`, `Validated`, `Invalid`, `Needs review`), reasons, and warnings.
 10. Click **Approve & Execute Plan** and confirm inside the summary dialog.
 11. Monitor safe background execution progress (cancellable cleanly between operations).
 12. Inspect persisted operation records in **Activity History** and Dashboard's **Recent Activity**.
 13. Undo completed moves safely when the original path remains free.
 
-Keyboard shortcuts: `Ctrl+1` (Dashboard), `Ctrl+2` (Explorer), `Ctrl+3` (AI Organizer), `Ctrl+4` (Activity History).
+---
+
+## Security Considerations
+
+- **Local-first:** No user files or document contents are sent to external APIs.
+- **Root restriction & traversal guards:** All scans, duplicate checks, plans, executions, and undos stay within the selected root folder. Symlinks, Windows junctions, `..` traversal, external absolute/UNC paths, and reserved Windows device names are rejected.
+- **No overwrite / no deletion:** Same-filesystem moves use `os.rename`; cross-filesystem moves copy to a temp file, verify size and SHA-256, rename into place, and only then unlink the source. There is no user-facing file deletion feature.
+- **TOCTOU mitigation:** Source/destination invariants are revalidated immediately before each move.
+- **Prompt-injection isolation:** Extracted document text is never placed in system prompts, is capped in length, has closing delimiter tags neutralized, and is wrapped as untrusted data. All LLM responses are strictly validated against JSON schemas and allowlisted categories.
+- **Logging:** Full extracted document contents are never logged or stored in SQLite.
+
+---
 
 ## Known Limitations
 
 - OCR for scanned/image-only PDFs is not implemented.
-- Classification and intent parsing require a running local Ollama instance with the selected model installed.
-- PyInstaller packaging and final optimization are deferred to Phase 9.
+- Password-protected PDFs cannot be decrypted.
+- Ollama and model weights must be installed separately for AI classification and intent planning.
+- Rollback cannot be guaranteed if a file is externally moved, deleted, modified, or replaced at its original path.
+- Single-machine Windows desktop scope (no cloud sync or multi-user server).
+- Build outputs (`build/`, `dist/`, `*.spec`) and local databases are excluded from Git.
 
-## Current Development Phase
+---
 
-- **Phase 0: Repository and Environment Setup** — Complete (`9b16763`).
-- **Phase 1: Desktop Application Foundation** — Complete (`bfd62fa`).
-- **Phase 2: Filesystem Scanning** — Complete (`e0d4f56`).
-- **Phase 3: Document Content Extraction** — Complete (`d0b8d9e`).
-- **Phase 4: Duplicate Detection** — Complete (`53af51f`).
-- **Phase 5: Local LLM Integration & File Classification** — Complete (`e82f9c6`).
-- **Phase 6: Agent & Organization Planner** — Complete (`8e8aabf`).
-- **Phase 7: Safe Execution & Undo** — Complete (`9ada5f8`).
-- **Phase 8: Full UI Integration** — Complete.
+## Development Phases
 
+- **Phase 0:** Repository and Environment Setup — Complete (`9b16763`)
+- **Phase 1:** Desktop Application Foundation — Complete (`bfd62fa`)
+- **Phase 2:** Filesystem Scanning — Complete (`e0d4f56`)
+- **Phase 3:** Document Content Extraction — Complete (`d0b8d9e`)
+- **Phase 4:** Duplicate Detection — Complete (`53af51f`)
+- **Phase 5:** Local LLM Integration & File Classification — Complete (`e82f9c6`)
+- **Phase 6:** Agent & Organization Planner — Complete (`8e8aabf`)
+- **Phase 7:** Safe Execution & Undo — Complete (`9ada5f8`)
+- **Phase 8:** Full UI Integration — Complete (`d1c4f49`)
+- **Phase 9:** Testing, Optimization & Windows Packaging — Complete
+
+---
+
+## Suggested Future Improvements
+
+- Optional OCR support for scanned PDFs.
+- Duplicate-hash SQLite caching to speed up repeated duplicate checks on large folders.
+- User-configurable custom category taxonomies and persistent rule presets.
+- Multi-step plan editing (excluding individual proposed moves before execution).
+- Optional Windows installer (e.g., Inno Setup) wrapping `dist\Sortsmith\`.

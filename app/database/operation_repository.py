@@ -10,8 +10,9 @@ from app.models.operation_record import (
     OperationStatus,
     OperationType,
 )
+from app.utils.paths import get_app_data_dir
 
-DEFAULT_DB_PATH = Path("data") / "sortsmith.db"
+DEFAULT_DB_PATH = get_app_data_dir() / "sortsmith.db"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS operations (

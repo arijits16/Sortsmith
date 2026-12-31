@@ -65,6 +65,7 @@ class Sidebar(QFrame):
 
     page_selected = Signal(str)
     settings_clicked = Signal()
+    about_clicked = Signal()
 
     def __init__(
         self,
@@ -135,6 +136,15 @@ class Sidebar(QFrame):
         self.settings_button.setMinimumHeight(36)
         self.settings_button.clicked.connect(self.settings_clicked.emit)
         layout.addWidget(self.settings_button)
+
+        self.about_button = QPushButton("About Sortsmith", self)
+        self.about_button.setObjectName("NavItem")
+        self.about_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.about_button.setIcon(render_icon("shield", color="#52525B", size=17))
+        self.about_button.setIconSize(QSize(17, 17))
+        self.about_button.setMinimumHeight(34)
+        self.about_button.clicked.connect(self.about_clicked.emit)
+        layout.addWidget(self.about_button)
 
         footer_row = QHBoxLayout()
         footer_row.setContentsMargins(10, 4, 8, 2)

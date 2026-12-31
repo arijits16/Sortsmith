@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -36,14 +36,17 @@ from app.ui.pages.dashboard import DashboardPage
 from app.ui.pages.explorer import FileExplorerPage
 from app.ui.pages.history import ActivityHistoryPage
 from app.ui.pages.organizer import AIOrganizerPage
+from app.ui.widgets.about_dialog import AboutDialog
 from app.ui.widgets.components import StatusBadge
 from app.ui.widgets.confirm_dialog import ConfirmExecutionDialog
+from app.ui.widgets.icons import render_brand_pixmap
 from app.ui.widgets.sidebar import Sidebar
 from app.ui.workers.classification_worker import OllamaStatusWorker
 from app.ui.workers.execution_worker import ExecutionWorker
 from app.ui.workers.planner_worker import PlannerWorker
+from app.utils.paths import APP_NAME, get_resource_path
 
-_THEME_PATH = Path(__file__).parent / "styles" / "theme.qss"
+_THEME_PATH = get_resource_path("app/ui/styles/theme.qss")
 
 _PAGE_TITLES: dict[str, str] = {
     "dashboard": "Dashboard",
@@ -65,7 +68,8 @@ class MainWindow(QMainWindow):
 
     def __init__(self, parent: QWidget | None = None, db_path: object = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Sortsmith")
+        self.setWindowTitle(APP_NAME)
+        self.setWindowIcon(QIcon(render_brand_pixmap(size=64)))
         self.resize(1200, 760)
         self.setMinimumSize(960, 640)
         db = db_path or DEFAULT_DB_PATH
@@ -90,9 +94,10 @@ class MainWindow(QMainWindow):
         self.sidebar.page_selected.connect(self.navigate_to)
         self.sidebar.settings_clicked.connect(
             lambda: self.show_notice(
-                "Settings will be available in a future phase (including Ollama model selection)."
+                "Settings: configure the Ollama model in AI Organizer (default: qwen2.5:3b)."
             )
         )
+        self.sidebar.about_clicked.connect(lambda: AboutDialog(self).exec())
         root_layout.addWidget(self.sidebar)
 
         # Right column: top bar + optional notice bar + stacked pages
