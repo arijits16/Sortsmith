@@ -28,8 +28,8 @@ def qt_app() -> QApplication:
     return app
 
 
-def test_main_window_initial_state(qt_app: QApplication) -> None:
-    window = MainWindow()
+def test_main_window_initial_state(qt_app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(db_path=tmp_path / "test_journal.db")
     assert window.windowTitle() == "Sortsmith"
     assert window.minimumWidth() == 960
     assert window.minimumHeight() == 640
@@ -39,8 +39,8 @@ def test_main_window_initial_state(qt_app: QApplication) -> None:
     window.close()
 
 
-def test_sidebar_navigation_switches_all_pages(qt_app: QApplication) -> None:
-    window = MainWindow()
+def test_sidebar_navigation_switches_all_pages(qt_app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(db_path=tmp_path / "test_journal.db")
     expected = [
         ("dashboard", "Dashboard"),
         ("explorer", "Explorer"),
@@ -55,8 +55,11 @@ def test_sidebar_navigation_switches_all_pages(qt_app: QApplication) -> None:
     window.close()
 
 
-def test_explorer_and_history_tables_are_empty_with_expected_columns(qt_app: QApplication) -> None:
-    window = MainWindow()
+def test_explorer_and_history_tables_are_empty_with_expected_columns(
+    qt_app: QApplication,
+    tmp_path: Path,
+) -> None:
+    window = MainWindow(db_path=tmp_path / "test_journal.db")
 
     explorer = window.pages["explorer"]
     explorer_headers = [
@@ -75,17 +78,18 @@ def test_explorer_and_history_tables_are_empty_with_expected_columns(qt_app: QAp
 
 
 def test_explorer_background_scan_and_filters(qt_app: QApplication, tmp_path: Path) -> None:
-    sub = tmp_path / "docs"
-    sub.mkdir()
-    (tmp_path / "script.py").write_text("print(1)\n", encoding="utf-8")
+    scan_root = tmp_path / "scan_root"
+    sub = scan_root / "docs"
+    sub.mkdir(parents=True)
+    (scan_root / "script.py").write_text("print(1)\n", encoding="utf-8")
     (sub / "report.pdf").write_bytes(b"%PDF-1.4")
 
-    window = MainWindow()
+    window = MainWindow(db_path=tmp_path / "db" / "test_journal.db")
     window.navigate_to("explorer")
     explorer = window.pages["explorer"]
 
-    assert explorer.set_selected_folder(str(tmp_path)) is True
-    assert explorer.folder_path_input.text() == str(tmp_path.resolve())
+    assert explorer.set_selected_folder(str(scan_root)) is True
+    assert explorer.folder_path_input.text() == str(scan_root.resolve())
     assert explorer.scan_button.isEnabled()
 
     loop = QEventLoop()
@@ -121,7 +125,7 @@ def test_explorer_background_scan_and_filters(qt_app: QApplication, tmp_path: Pa
 
 
 def test_explorer_cancel_folder_dialog_preserves_state(qt_app: QApplication, tmp_path: Path) -> None:
-    window = MainWindow()
+    window = MainWindow(db_path=tmp_path / "test_journal.db")
     explorer = window.pages["explorer"]
     assert explorer.set_selected_folder(str(tmp_path)) is True
 
@@ -132,8 +136,11 @@ def test_explorer_cancel_folder_dialog_preserves_state(qt_app: QApplication, tmp
     window.close()
 
 
-def test_organizer_example_prompt_populates_input_and_notice_is_honest(qt_app: QApplication) -> None:
-    window = MainWindow()
+def test_organizer_example_prompt_populates_input_and_notice_is_honest(
+    qt_app: QApplication,
+    tmp_path: Path,
+) -> None:
+    window = MainWindow(db_path=tmp_path / "test_journal.db")
     window.navigate_to("organizer")
     organizer = window.pages["organizer"]
 
@@ -147,8 +154,11 @@ def test_organizer_example_prompt_populates_input_and_notice_is_honest(qt_app: Q
     window.close()
 
 
-def test_placeholder_folder_selection_and_settings_show_notice(qt_app: QApplication) -> None:
-    window = MainWindow()
+def test_placeholder_folder_selection_and_settings_show_notice(
+    qt_app: QApplication,
+    tmp_path: Path,
+) -> None:
+    window = MainWindow(db_path=tmp_path / "test_journal.db")
     dashboard = window.pages["dashboard"]
 
     with patch("app.ui.pages.explorer.QFileDialog.getExistingDirectory", return_value=""):
@@ -161,8 +171,8 @@ def test_placeholder_folder_selection_and_settings_show_notice(qt_app: QApplicat
     window.close()
 
 
-def test_window_resizes_across_supported_dimensions(qt_app: QApplication) -> None:
-    window = MainWindow()
+def test_window_resizes_across_supported_dimensions(qt_app: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(db_path=tmp_path / "test_journal.db")
     window.show()
     for width, height in [(960, 640), (1200, 760), (1440, 900)]:
         window.resize(width, height)

@@ -7,6 +7,7 @@ from app.ui.workers.classification_worker import (
     OllamaStatusWorker,
 )
 from app.ui.workers.duplicate_worker import DuplicateWorker
+from app.ui.workers.execution_worker import ExecutionWorker
 from app.ui.workers.extraction_worker import ExtractionWorker
 from app.ui.workers.planner_worker import PlannerWorker
 from app.ui.workers.scan_worker import ScanWorker
@@ -14,6 +15,7 @@ from app.ui.workers.scan_worker import ScanWorker
 __all__ = [
     "ClassificationWorker",
     "DuplicateWorker",
+    "ExecutionWorker",
     "ExtractionWorker",
     "OllamaStatusWorker",
     "PlannerWorker",

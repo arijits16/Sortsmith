@@ -156,12 +156,24 @@ Sortsmith includes a transparent planning layer (`app/agent/`) that converts nat
 2. **Deterministic planning & validation (`plan_generator.py`):** Resolves proposed destinations strictly inside the selected root, rejects path traversal/absolute external paths/invalid Windows folder names, detects existing destination paths and duplicate destination filenames, and marks uncertain files as `Needs review`.
 3. **Plan preview (`AI Organizer`):** Displays proposed actions, statuses (`Proposed`, `Validated`, `Invalid`, `Needs review`), reasons, warnings, and a **Reject Plan** action. No folders are created and no files are moved.
 
+## Safe Execution, Journal & Undo (Phase 7)
+
+Sortsmith executes only explicitly user-approved, validated `MOVE` actions using deterministic Python services (`operation_validator.py`, `operation_executor.py`, `undo_service.py`):
+
+- **Explicit approval:** Requires clicking **Approve & Execute Plan** and confirming the summary dialog.
+- **Just-in-time validation:** Revalidates source existence, root containment, absence of symlinks/junctions, file size/hash consistency, and destination non-existence immediately before each move.
+- **Atomic & cross-filesystem safety:** Uses `os.rename` on the same filesystem (never overwrites). Cross-filesystem moves copy to a unique temp file, verify size and SHA-256, rename into place, and only then remove the source inside the controlled move.
+- **SQLite operation journal (`data/sortsmith.db`):** Records `PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `ROLLED_BACK`, and `NEEDS_RECOVERY` states without storing document contents.
+- **Safe undo & restart recovery:** Restores completed moves only when the original path is free and inside root. Incomplete operations after restart are inspected without overwriting or deleting files.
+
+Rollback cannot be guaranteed if a file is externally moved, deleted, modified, or if another file occupies the original path.
+
 ## Known Limitations
 
 - OCR for scanned/image-only PDFs is not implemented.
-- Safe plan execution, explicit approval execution, filesystem journaling, undo, and SQLite persistence belong to later phases.
-- Dashboard statistics remain placeholder (`—`) until later integration.
+- Dashboard statistics remain placeholder (`—`) until Phase 8 full UI integration.
 - Classification and intent parsing require a running local Ollama instance with the selected model installed.
+- PyInstaller packaging and final optimization are deferred to Phase 9.
 
 ## Current Development Phase
 
@@ -171,5 +183,6 @@ Sortsmith includes a transparent planning layer (`app/agent/`) that converts nat
 - **Phase 3: Document Content Extraction** — Complete (`d0b8d9e`).
 - **Phase 4: Duplicate Detection** — Complete (`53af51f`).
 - **Phase 5: Local LLM Integration & File Classification** — Complete (`e82f9c6`).
-- **Phase 6: Agent & Organization Planner** — Complete.
+- **Phase 6: Agent & Organization Planner** — Complete (`8e8aabf`).
+- **Phase 7: Safe Execution & Undo** — Complete.
 

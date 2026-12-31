@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -17,16 +18,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.database.operation_repository import DEFAULT_DB_PATH, OperationRepository
 from app.models.classification_result import OllamaStatus
+from app.models.execution_result import ExecutionResult
+from app.models.organization_action import ActionType, ValidationStatus
 from app.models.organization_plan import OrganizationPlan
 from app.services.ollama_client import DEFAULT_MODEL_NAME
+from app.services.operation_executor import OperationExecutor
+from app.services.undo_service import UndoService
 from app.ui.pages.dashboard import DashboardPage
 from app.ui.pages.explorer import FileExplorerPage
 from app.ui.pages.history import ActivityHistoryPage
 from app.ui.pages.organizer import AIOrganizerPage
 from app.ui.widgets.components import StatusBadge
+from app.ui.widgets.confirm_dialog import ConfirmExecutionDialog
 from app.ui.widgets.sidebar import Sidebar
 from app.ui.workers.classification_worker import OllamaStatusWorker
+from app.ui.workers.execution_worker import ExecutionWorker
 from app.ui.workers.planner_worker import PlannerWorker
 
 _THEME_PATH = Path(__file__).parent / "styles" / "theme.qss"
@@ -49,15 +57,20 @@ def load_stylesheet() -> str:
 class MainWindow(QMainWindow):
     """Top-level Sortsmith window housing the sidebar, header bar, and page stack."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, db_path: object = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Sortsmith")
         self.resize(1200, 760)
         self.setMinimumSize(960, 640)
+        self.operation_repository = OperationRepository(db_path or DEFAULT_DB_PATH)
+        self.operation_executor = OperationExecutor(self.operation_repository)
+        self.undo_service = UndoService(self.operation_repository)
         self._status_thread: QThread | None = None
         self._status_worker: OllamaStatusWorker | None = None
         self._planner_thread: QThread | None = None
         self._planner_worker: PlannerWorker | None = None
+        self._exec_thread: QThread | None = None
+        self._exec_worker: ExecutionWorker | None = None
 
         root = QWidget(self)
         root_layout = QHBoxLayout(root)
@@ -93,6 +106,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
 
         self.navigate_to("dashboard")
+        self.refresh_history()
 
     def _build_top_bar(self, parent: QWidget) -> QFrame:
         bar = QFrame(parent)
@@ -155,8 +169,12 @@ class MainWindow(QMainWindow):
         organizer.plan_rejected.connect(
             lambda: self.show_notice("Proposed organization plan rejected. No files were changed.")
         )
+        organizer.execute_plan_requested.connect(self._on_execute_plan_requested)
+        organizer.cancel_execution_requested.connect(self._on_cancel_execution)
 
         history = ActivityHistoryPage(self.page_stack)
+        history.undo_requested.connect(self._on_undo_requested)
+        history.refresh_requested.connect(self.refresh_history)
 
         self.pages = {
             "dashboard": dashboard,
@@ -307,20 +325,123 @@ class MainWindow(QMainWindow):
         self._planner_thread = None
         self._planner_worker = None
 
+    def refresh_history(self) -> None:
+        history = self.pages.get("history")
+        if isinstance(history, ActivityHistoryPage):
+            history.set_records(self.operation_repository.list_all())
+
+    def _on_execute_plan_requested(self, plan: object) -> None:
+        if not isinstance(plan, OrganizationPlan):
+            return
+        if self._exec_thread is not None:
+            self.show_notice("An organization plan is already executing.")
+            return
+
+        move_count = sum(
+            1
+            for a in plan.actions
+            if a.action_type is ActionType.MOVE
+            and a.validation_status is ValidationStatus.VALIDATED
+        )
+        if move_count == 0:
+            self.show_notice("No validated MOVE actions are available to execute.")
+            return
+
+        dialog = ConfirmExecutionDialog(
+            plan_id=plan.plan_id,
+            move_count=move_count,
+            skipped_count=len(plan.actions) - move_count,
+            root_folder=plan.source_root,
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        organizer = self.pages.get("organizer")
+        if isinstance(organizer, AIOrganizerPage):
+            organizer.set_execution_busy(True, f"Executing 0/{move_count} validated moves...")
+
+        thread = QThread(self)
+        worker = ExecutionWorker(plan, self.operation_executor, approved=True)
+        worker.moveToThread(thread)
+
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_execution_progress)
+        worker.finished.connect(self._on_execution_finished)
+        worker.failed.connect(self._on_execution_failed)
+        worker.done.connect(thread.quit)
+        worker.done.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_exec_thread_cleaned_up)
+
+        self._exec_thread = thread
+        self._exec_worker = worker
+        thread.start()
+
+    def _on_cancel_execution(self) -> None:
+        if self._exec_worker is not None:
+            self._exec_worker.request_cancel()
+
+    def _on_execution_progress(
+        self, done: int, total: int, name: str, completed: int, failed: int
+    ) -> None:
+        organizer = self.pages.get("organizer")
+        if isinstance(organizer, AIOrganizerPage):
+            organizer.set_execution_busy(
+                True,
+                f"Operation {done}/{total}: {name} · {completed} completed · {failed} failed",
+            )
+
+    def _on_execution_finished(self, result: object) -> None:
+        organizer = self.pages.get("organizer")
+        if isinstance(result, ExecutionResult):
+            summary = (
+                f"Plan {result.plan_id} finished: {result.completed_count} moved, "
+                f"{result.failed_count} failed, {result.skipped_count} skipped"
+            )
+            if result.needs_recovery_count:
+                summary += f", {result.needs_recovery_count} need recovery"
+            if result.cancelled:
+                summary += " (cancelled safely between operations)"
+            if isinstance(organizer, AIOrganizerPage):
+                organizer.set_execution_busy(False, summary)
+            self.show_notice(summary)
+        self.refresh_history()
+
+    def _on_execution_failed(self, message: str) -> None:
+        organizer = self.pages.get("organizer")
+        if isinstance(organizer, AIOrganizerPage):
+            organizer.set_execution_busy(False, f"Execution failed: {message}")
+        self.show_notice(f"Execution failed: {message}")
+        self.refresh_history()
+
+    def _on_exec_thread_cleaned_up(self) -> None:
+        self._exec_thread = None
+        self._exec_worker = None
+
+    def _on_undo_requested(self, operation_id: str) -> None:
+        result = self.undo_service.undo_operation(operation_id)
+        self.show_notice(result.message)
+        self.refresh_history()
+
     def closeEvent(self, event: QCloseEvent) -> None:
         explorer = self.pages.get("explorer")
         if isinstance(explorer, FileExplorerPage):
             explorer.shutdown_worker()
-        for t in (self._status_thread, self._planner_thread):
+        if self._exec_worker is not None:
+            self._exec_worker.request_cancel()
+        for t in (self._status_thread, self._planner_thread, self._exec_thread):
             if t is not None:
                 try:
                     if t.isRunning():
                         t.quit()
-                        t.wait(2000)
+                        t.wait(3000)
                 except RuntimeError:
                     pass
         self._status_thread = None
         self._status_worker = None
         self._planner_thread = None
         self._planner_worker = None
+        self._exec_thread = None
+        self._exec_worker = None
         super().closeEvent(event)

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.models.classification_result import OllamaStatus
-from app.models.organization_action import ValidationStatus
+from app.models.organization_action import ActionType, ValidationStatus
 from app.models.organization_plan import OrganizationPlan
 from app.services.ollama_client import DEFAULT_MODEL_NAME
 from app.ui.widgets.components import (
@@ -58,6 +58,8 @@ class AIOrganizerPage(QScrollArea):
     check_ollama_requested = Signal(str)
     model_changed = Signal(str)
     plan_rejected = Signal()
+    execute_plan_requested = Signal(object)
+    cancel_execution_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -239,7 +241,26 @@ class AIOrganizerPage(QScrollArea):
         self.reject_plan_button.setVisible(False)
         self.reject_plan_button.clicked.connect(self.reject_plan)
         plan_header_row.addWidget(self.reject_plan_button)
+
+        self.approve_execute_button = make_primary_button(
+            "Approve & Execute Plan",
+            "check-circle",
+            plan_card,
+        )
+        self.approve_execute_button.setVisible(False)
+        self.approve_execute_button.clicked.connect(self._on_approve_execute_clicked)
+        plan_header_row.addWidget(self.approve_execute_button)
+
+        self.cancel_execution_button = make_secondary_button("Cancel Execution", parent=plan_card)
+        self.cancel_execution_button.setVisible(False)
+        self.cancel_execution_button.clicked.connect(self.cancel_execution_requested.emit)
+        plan_header_row.addWidget(self.cancel_execution_button)
         plan_layout.addLayout(plan_header_row)
+
+        self.execution_progress_label = QLabel("", plan_card)
+        self.execution_progress_label.setObjectName("MutedText")
+        self.execution_progress_label.setVisible(False)
+        plan_layout.addWidget(self.execution_progress_label)
 
         self.plan_warnings_label = QLabel("", plan_card)
         self.plan_warnings_label.setObjectName("MutedText")
@@ -335,6 +356,13 @@ class AIOrganizerPage(QScrollArea):
         )
         self.plan_status_badge.setVisible(True)
         self.reject_plan_button.setVisible(True)
+        has_validated_moves = any(
+            a.action_type is ActionType.MOVE
+            and a.validation_status is ValidationStatus.VALIDATED
+            for a in plan.actions
+        )
+        self.approve_execute_button.setVisible(True)
+        self.approve_execute_button.setEnabled(has_validated_moves)
 
         if plan.warnings:
             self.plan_warnings_label.setText("Warnings: " + " | ".join(plan.warnings))
@@ -370,6 +398,19 @@ class AIOrganizerPage(QScrollArea):
 
         self.plan_stack.setCurrentIndex(1)
 
+    def set_execution_busy(self, busy: bool, status_text: str = "") -> None:
+        self.approve_execute_button.setEnabled(not busy and self._current_plan is not None)
+        self.reject_plan_button.setEnabled(not busy)
+        self.generate_button.setEnabled(not busy)
+        self.cancel_execution_button.setVisible(busy)
+        self.execution_progress_label.setVisible(busy or bool(status_text))
+        if status_text:
+            self.execution_progress_label.setText(status_text)
+
+    def _on_approve_execute_clicked(self) -> None:
+        if self._current_plan is not None:
+            self.execute_plan_requested.emit(self._current_plan)
+
     def reject_plan(self) -> None:
         """Discard the currently displayed proposal without touching any files."""
         self._current_plan = None
@@ -377,6 +418,9 @@ class AIOrganizerPage(QScrollArea):
         self.plan_heading.subtitle_label.setText("Plan rejected — no files were modified.")
         self.plan_status_badge.setVisible(False)
         self.reject_plan_button.setVisible(False)
+        self.approve_execute_button.setVisible(False)
+        self.cancel_execution_button.setVisible(False)
+        self.execution_progress_label.setVisible(False)
         self.plan_warnings_label.setVisible(False)
         self.plan_stack.setCurrentIndex(0)
         self.plan_rejected.emit()

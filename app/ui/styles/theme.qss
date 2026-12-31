@@ -499,6 +499,43 @@ QTreeWidget#DuplicateTree::item:selected {
     color: #18181B;
 }
 
+/* Modal Confirmation Dialogs & Message Boxes */
+QDialog#ConfirmDialog,
+QMessageBox {
+    background-color: #F7F7F5;
+    color: #18181B;
+}
+
+QMessageBox QLabel {
+    color: #18181B;
+    background-color: transparent;
+}
+
+#DialogTitle {
+    font-size: 16px;
+    font-weight: 700;
+    color: #18181B;
+    background-color: transparent;
+}
+
+#DialogSubtitle {
+    font-size: 12px;
+    color: #52525B;
+    background-color: transparent;
+}
+
+#DialogBody {
+    font-size: 13px;
+    color: #18181B;
+    background-color: transparent;
+}
+
+#DialogNote {
+    font-size: 12px;
+    color: #52525B;
+    background-color: transparent;
+}
+
 /* Scrollbars */
 QScrollBar:vertical {
     background: transparent;
